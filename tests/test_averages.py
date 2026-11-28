@@ -72,7 +72,7 @@ class AverageTests(unittest.TestCase):
 
     def test_start_date_filters_both_scores_and_lesson_counts(self):
         self.fixture()
-        self.assertEqual(self.c.get('/api/settings').json, {'average_start_date': None})
+        self.assertIsNone(self.c.get('/api/settings').json['average_start_date'])
         self.set_start_date('2026-09-02')
         a = self.result(self.a)
         self.assertEqual((a['lesson_count'], a['period_net_score'], a['average']), (3, 17, 5.67))

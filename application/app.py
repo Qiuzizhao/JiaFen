@@ -7,6 +7,7 @@ import threading
 import time
 import uuid
 import sys
+from collections import deque
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 
@@ -28,11 +29,6 @@ DB_PATH = os.environ.get("JIAFEN_DB_PATH") or os.path.join(DB_DIR, "jiafen.db")
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "jiafen123")
 # 启用账号系统时自动创建的第一个账号（现有班级都归它），用户名可以用环境变量改
 FIRST_USER = os.environ.get("FIRST_USER") or "Qiuzizhao"
-# 开放注册：任何人都能自己开账号，只做一层宽松的防刷（同一 IP 每小时最多注册几个）
-# 学校网络常常共用出口 IP，所以默认给得比较宽；设成 0 表示完全不限制
-REGISTER_PER_IP_LIMIT = int(os.environ.get("REGISTER_PER_IP_LIMIT", "30"))
-REGISTER_WINDOW = 3600
-_REGISTER_HITS = {}
 
 
 app = Flask(__name__, static_folder="static", static_url_path="")
@@ -217,7 +213,7 @@ def init_monthly_scores(conn):
         CREATE INDEX IF NOT EXISTS idx_monthly_class_time
             ON monthly_score_entries(owner_id,class_id,occurred_at);
         CREATE TRIGGER IF NOT EXISTS monthly_transaction_insert
-        AFTER INSERT ON transactions BEGIN
+        AFTER INSERT ON transactions WHEN NEW.applies_to_group=1 BEGIN
             INSERT INTO monthly_score_entries
                 (transaction_id,owner_id,class_id,group_id,delta,occurred_at)
             SELECT NEW.id,c.owner_id,NEW.class_id,NEW.group_id,NEW.delta,NEW.created_at
@@ -230,6 +226,7 @@ def init_monthly_scores(conn):
             (transaction_id,owner_id,class_id,group_id,delta,occurred_at)
         SELECT t.id,c.owner_id,t.class_id,t.group_id,t.delta,t.created_at
         FROM transactions t JOIN classes c ON c.id=t.class_id
+        WHERE t.applies_to_group=1
     """)
 
 
@@ -273,7 +270,21 @@ def init_db():
             delta INTEGER NOT NULL,
             reason TEXT NOT NULL DEFAULT '',
             batch_id TEXT,
+            applies_to_group INTEGER NOT NULL DEFAULT 1,
             created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+        );
+
+        CREATE TABLE IF NOT EXISTS student_score_entries (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+            student_id INTEGER REFERENCES students(id) ON DELETE SET NULL,
+            transaction_id INTEGER UNIQUE REFERENCES transactions(id) ON DELETE SET NULL,
+            batch_id TEXT,
+            student_name TEXT NOT NULL,
+            group_name TEXT NOT NULL,
+            delta INTEGER NOT NULL,
+            reason TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
         );
 
         CREATE TABLE IF NOT EXISTS meta (
@@ -325,6 +336,11 @@ def init_db():
     tcols = [r[1] for r in conn.execute("PRAGMA table_info(transactions)").fetchall()]
     if "batch_id" not in tcols:
         conn.execute("ALTER TABLE transactions ADD COLUMN batch_id TEXT")
+    if "applies_to_group" not in tcols:
+        conn.execute("ALTER TABLE transactions ADD COLUMN applies_to_group INTEGER NOT NULL DEFAULT 1")
+    student_score_columns = {row[1] for row in conn.execute("PRAGMA table_info(student_score_entries)")}
+    if "batch_id" not in student_score_columns:
+        conn.execute("ALTER TABLE student_score_entries ADD COLUMN batch_id TEXT")
     # 迁移：老库补 sort_order 列，并按原顺序回填
     cols = [r[1] for r in conn.execute("PRAGMA table_info(groups)").fetchall()]
     if "sort_order" not in cols:
@@ -387,6 +403,8 @@ def init_db():
     conn.execute("CREATE INDEX IF NOT EXISTS idx_classes_owner ON classes(owner_id)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_tx_class_id ON transactions(class_id)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_students_class ON students(class_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_student_scores_class ON student_score_entries(class_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_student_scores_student ON student_score_entries(student_id)")
     # 老数据以当前积分初始化奖励档位；之后只按历史最高分向上发放。
     missing_progress = conn.execute(
         "SELECT g.id FROM groups g LEFT JOIN reward_progress p ON p.group_id=g.id "
@@ -409,51 +427,70 @@ def init_db():
 class EventBroker:
     def __init__(self):
         self._lock = threading.Lock()
-        self._subs = set()
+        self._epoch = uuid.uuid4().hex
+        self._seq = 0
+        self._subs = {}
+        self._recent_scores = deque(maxlen=256)
 
-    def subscribe(self):
+    @staticmethod
+    def message(event, data, cursor):
+        return f"id: {cursor}\nevent: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+    def subscribe(self, uid, after):
         q = queue.Queue(maxsize=64)
+        overflow = threading.Event()
+        match = re.fullmatch(r"([0-9a-f]{32}):([0-9]{1,18})", after or "")
         with self._lock:
-            self._subs.add(q)
-        return q
+            replay = []
+            if match and match[1] == self._epoch:
+                since = int(match[2])
+                cutoff = time.monotonic() - 60
+                replay = [
+                    msg for seq, at, owner, msg in self._recent_scores
+                    if since < seq and at >= cutoff and owner == uid
+                ]
+            cursor = f"{self._epoch}:{self._seq}"
+            connected = self.message("connected", {"seq": self._seq, "uid": uid}, cursor)
+            self._subs[q] = (uid, overflow)
+        return q, overflow, replay, connected
 
     def unsubscribe(self, q):
         with self._lock:
-            self._subs.discard(q)
+            self._subs.pop(q, None)
 
-    def publish(self, event_type, data):
-        msg = "event: %s\ndata: %s\n\n" % (event_type, json.dumps(data, ensure_ascii=False))
+    def publish(self, data):
+        owner = data.get("uid")
         with self._lock:
-            subs = list(self._subs)
-        for q in subs:
-            try:
-                q.put_nowait(msg)
-            except queue.Full:
-                pass
+            self._seq += 1
+            data["seq"] = self._seq
+            cursor = f"{self._epoch}:{self._seq}"
+            if owner is not None and data.get("kind") in ("score", "class_score"):
+                # 重连时只补播语音。分数由 connected 事件触发的对账更新。
+                speech = {key: data[key] for key in (
+                    "kind", "client", "group_id", "group_name", "student_name", "delta",
+                ) if key in data}
+                self._recent_scores.append((
+                    self._seq, time.monotonic(), owner, self.message("score_replay", speech, cursor),
+                ))
+            msg = self.message("update", data, cursor)
+            for q, (uid, overflow) in self._subs.items():
+                if overflow.is_set() or owner not in (None, uid):
+                    continue
+                try:
+                    q.put_nowait(msg)
+                except queue.Full:
+                    # 让客户端从最后一条收到的事件开始重连，避免无声丢弃。
+                    overflow.set()
 
 
 BROKER = EventBroker()
-
-# 全局变更序号：每次广播自增。前端据此检测「断线期间漏掉的事件」和服务重启
-_seq_lock = threading.Lock()
-_seq = 0
-
-
-def current_seq():
-    with _seq_lock:
-        return _seq
-
 
 def broadcast(payload=None):
     """推送变更给所有在线设备。
 
     payload 里带 kind/client/score 等字段时，前端可以只做局部更新，不必整页重新拉取。
     """
-    global _seq
-    with _seq_lock:
-        _seq += 1
-        seq = _seq
-    data = {"time": datetime.now().isoformat(), "seq": seq}
+    data = {"time": datetime.now().isoformat()}
     # 多账号：带上发起人，SSE 只把事件推给同一个账号的设备
     if has_request_context():
         uid = session.get("uid")
@@ -461,32 +498,25 @@ def broadcast(payload=None):
             data["uid"] = uid
     if payload:
         data.update(payload)
-    BROKER.publish("update", data)
+    BROKER.publish(data)
 
 
 @app.route("/api/events")
 def stream():
     if not is_authenticated():
         return Response("unauthorized", status=401)
-    q = BROKER.subscribe()
     uid = session.get("uid")
+    after = request.headers.get("Last-Event-ID") or request.args.get("after")
 
     def gen():
+        q, overflow, replay, connected = BROKER.subscribe(uid, after)
         try:
-            yield "event: connected\ndata: %s\n\n" % json.dumps(
-                {"seq": current_seq(), "uid": uid}
-            )
-            while True:
+            yield from replay
+            yield connected
+            while not overflow.is_set():
                 try:
                     # 15 秒一次保活，足以穿过 nginx/Cloudflare，又比原来每秒一次省很多
                     msg = q.get(timeout=15.0)
-                    if uid is not None:
-                        try:
-                            payload = json.loads(msg.split("data: ", 1)[1].strip())
-                        except Exception:
-                            payload = {}
-                        if payload.get("uid") not in (None, uid):
-                            continue
                     yield msg
                 except queue.Empty:
                     yield "event: ping\ndata: {}\n\n"
@@ -597,29 +627,6 @@ def _login_ok(key):
         _LOGIN_FAILS.pop(key, None)
 
 
-def _client_ip():
-    return (request.headers.get("X-Forwarded-For") or request.remote_addr or "").split(",")[0].strip()
-
-
-def _register_allowed():
-    if REGISTER_PER_IP_LIMIT <= 0:
-        return True
-    ip = _client_ip()
-    now = time.time()
-    with _LOGIN_LOCK:
-        hits = [t for t in _REGISTER_HITS.get(ip, []) if now - t < REGISTER_WINDOW]
-        _REGISTER_HITS[ip] = hits
-        return len(hits) < REGISTER_PER_IP_LIMIT
-
-
-def _register_hit():
-    if REGISTER_PER_IP_LIMIT <= 0:
-        return
-    ip = _client_ip()
-    with _LOGIN_LOCK:
-        _REGISTER_HITS.setdefault(ip, []).append(time.time())
-
-
 @app.route("/api/me")
 def me():
     u = current_user()
@@ -675,34 +682,11 @@ def change_my_password():
 
 
 # ---------------------------------------------------------------------------
-# 注册（没有管理员角色，任何人都能自己开账号）
+# 公开注册已关闭。旧页面直接调用接口时也会收到相同提示。
 # ---------------------------------------------------------------------------
 @app.route("/api/register", methods=["POST"])
 def register():
-    data = request.get_json(silent=True) or {}
-    username = (data.get("username") or "").strip()
-    pw = data.get("password") or ""
-    display = (data.get("display_name") or "").strip() or username
-    if not _register_allowed():
-        return jsonify({"error": "注册太频繁了，过一会儿再试"}), 429
-    if len(username) < 2:
-        return jsonify({"error": "用户名至少 2 个字符"}), 400
-    if not re.match(r"^[\w\u4e00-\u9fa5.-]+$", username):
-        return jsonify({"error": "用户名只能用中英文、数字、点、下划线或横杠"}), 400
-    if len(pw) < 4:
-        return jsonify({"error": "密码至少 4 位"}), 400
-    db = get_db()
-    if db.execute("SELECT 1 FROM users WHERE username=? COLLATE NOCASE", (username,)).fetchone():
-        return jsonify({"error": "用户名已存在"}), 400
-    cur = db.execute(
-        "INSERT INTO users(username, display_name, password_hash) VALUES(?,?,?)",
-        (username, display, hash_password(pw)),
-    )
-    db.commit()
-    _register_hit()
-    session.permanent = True
-    session["uid"] = cur.lastrowid
-    return jsonify({"ok": True, "user": {"id": cur.lastrowid, "username": username, "display_name": display}})
+    return jsonify({"error": "注册通道暂未开放"}), 403
 
 
 @app.route("/api/me/profile", methods=["POST"])
@@ -728,6 +712,7 @@ def update_my_profile():
 def list_classes():
     db = get_db()
     u = current_user()
+    db.execute("BEGIN")
     classes = db.execute(
         "SELECT * FROM classes WHERE owner_id=? ORDER BY id", (u["id"],)
     ).fetchall()
@@ -736,14 +721,10 @@ def list_classes():
         groups = db.execute(
             "SELECT * FROM groups WHERE class_id=? ORDER BY sort_order ASC, id", (c["id"],)
         ).fetchall()
-        students = db.execute(
-            "SELECT id, class_id, group_id, name, sort_order FROM students "
-            "WHERE class_id=? ORDER BY sort_order ASC, id", (c["id"],)
-        ).fetchall()
         result.append({
             **dict(c),
             "groups": [dict(g) for g in groups],
-            "students": [dict(s) for s in students],
+            "students": _students_json(db, c["id"]),
         })
     return jsonify(result)
 
@@ -804,6 +785,7 @@ def reset_class(cid):
     if not check_password_hash(row["password_hash"], pw):
         return jsonify({"error": "密码错误，无法清零"}), 403
     db.execute("UPDATE groups SET score=0 WHERE class_id=?", (cid,))
+    db.execute("DELETE FROM student_score_entries WHERE class_id=?", (cid,))
     db.execute("DELETE FROM transactions WHERE class_id=?", (cid,))
     db.commit()
     broadcast()
@@ -934,8 +916,9 @@ def _next_student_order(db, cid):
 
 def _students_json(db, cid):
     rows = db.execute(
-        "SELECT id, class_id, group_id, name, sort_order FROM students "
-        "WHERE class_id=? ORDER BY sort_order ASC, id",
+        "SELECT s.id, s.class_id, s.group_id, s.name, s.sort_order, "
+        "COALESCE((SELECT SUM(delta) FROM student_score_entries WHERE student_id=s.id), 0) AS score "
+        "FROM students s WHERE s.class_id=? ORDER BY s.sort_order ASC, s.id",
         (cid,),
     ).fetchall()
     return [dict(r) for r in rows]
@@ -1159,13 +1142,28 @@ def delete_students():
     return jsonify({"ok": True, "removed": removed})
 
 
-# ---------------------------------------------------------------------------# 记分、撤销、历史
 # ---------------------------------------------------------------------------
+# 记分、撤销、历史
+# ---------------------------------------------------------------------------
+@app.route("/api/students/<int:sid>/score-history")
+@login_required
+def student_score_history(sid):
+    if not _own_student(sid):
+        return jsonify({"error": "学生不存在"}), 404
+    rows = get_db().execute(
+        "SELECT delta, reason, created_at, group_name, transaction_id "
+        "FROM student_score_entries WHERE student_id=? ORDER BY id DESC LIMIT 100",
+        (sid,),
+    ).fetchall()
+    return jsonify([dict(row) for row in rows])
+
+
 @app.route("/api/score", methods=["POST"])
 @login_required
 def add_score():
     data = request.get_json(silent=True) or {}
     gid = data.get("group_id")
+    sid = data.get("student_id")
     try:
         delta = int(data.get("delta", 0))
     except (TypeError, ValueError):
@@ -1173,34 +1171,73 @@ def add_score():
     reason = (data.get("reason") or "").strip()
     if not gid or delta == 0:
         return jsonify({"error": "参数错误"}), 400
+    if sid is not None and (type(sid) is not int or not 0 < sid < 2**63):
+        return jsonify({"error": "学生编号无效"}), 400
+
+    db = get_db()
+    db.execute("BEGIN IMMEDIATE")
     owned = own_class_of_group(gid)
     if not owned:
         return jsonify({"error": "小组不存在"}), 404
-    db = get_db()
+    cid = owned["id"]
+    student = None
+    if sid is not None:
+        student = db.execute(
+            "SELECT s.name, g.name AS group_name FROM students s JOIN groups g ON g.id=s.group_id "
+            "WHERE s.id=? AND s.class_id=? AND g.id=?", (sid, cid, gid),
+        ).fetchone()
+        if student is None:
+            return jsonify({"error": "学生已不在这个小组，请刷新名单后重试"}), 409
+
+    now = beijing_now()
+    at = now.strftime("%Y-%m-%d %H:%M:%S")
+    applies_to_group = student is None or account_settings(db, owned["owner_id"])["student_score_updates_group"]
     score_cursor = db.execute(
-        "INSERT INTO transactions(group_id, class_id, delta, reason, created_at) VALUES(?,?,?,?,?)",
-        (gid, owned["id"], delta, reason, beijing_now().strftime("%Y-%m-%d %H:%M:%S")),
+        "INSERT INTO transactions(group_id, class_id, delta, reason, created_at, applies_to_group) VALUES(?,?,?,?,?,?)",
+        (gid, cid, delta, reason, at, applies_to_group),
     )
-    db.execute("UPDATE groups SET score = score + ? WHERE id=?", (delta, gid))
-    record_reward_milestones(db, gid)
-    assign_new_scores(db, [score_cursor.lastrowid])
-    record_monthly_rewards(db, current_user()["id"], beijing_now(), [gid])
-    db.commit()
-    new_score = db.execute("SELECT score FROM groups WHERE id=?", (gid,)).fetchone()["score"]
-    broadcast(
-        {
-            "kind": "score",
-            "transaction_id": score_cursor.lastrowid,
-            "client": (data.get("client") or "")[:32],
-            "group_id": gid,
-            "class_id": owned["id"],
-            "delta": delta,
-            "score": new_score,
-            "reason": reason,
-            "at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    tid = score_cursor.lastrowid
+    personal = {}
+    if student is not None:
+        db.execute(
+            "INSERT INTO student_score_entries "
+            "(class_id, student_id, transaction_id, student_name, group_name, delta, reason, created_at) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (cid, sid, tid, student["name"], student["group_name"], delta, reason, at),
+        )
+        personal = {
+            "student_id": sid,
+            "student_name": student["name"],
+            "group_name": student["group_name"],
+            "student_score": db.execute(
+                "SELECT SUM(delta) FROM student_score_entries WHERE student_id=?", (sid,),
+            ).fetchone()[0],
         }
-    )
-    return jsonify({"ok": True, "score": new_score, "transaction_id": score_cursor.lastrowid})
+    if applies_to_group:
+        db.execute("UPDATE groups SET score = score + ? WHERE id=?", (delta, gid))
+        record_reward_milestones(db, gid)
+        assign_new_scores(db, [tid])
+        record_monthly_rewards(db, owned["owner_id"], now, [gid])
+    group = db.execute("SELECT name, score FROM groups WHERE id=?", (gid,)).fetchone()
+    new_score = group["score"]
+    db.commit()
+    broadcast({
+        "kind": "score",
+        "transaction_id": tid,
+        "client": (data.get("client") or "")[:32],
+        "group_id": gid,
+        "group_name": group["name"],
+        "class_id": cid,
+        "delta": delta,
+        "score": new_score,
+        "applies_to_group": applies_to_group,
+        "reason": reason,
+        "at": at,
+        **personal,
+    })
+    return jsonify({
+        "ok": True, "score": new_score, "transaction_id": tid, "applies_to_group": applies_to_group, **personal,
+    })
 
 
 @app.route("/api/classes/<int:cid>/score", methods=["POST"])
@@ -1208,8 +1245,6 @@ def add_score():
 def add_class_score(cid):
     """全班加减分：给该班级每个小组都加上同一个分值，同一批次记录，可整体撤销。"""
     data = request.get_json(silent=True) or {}
-    if not own_class(cid):
-        return jsonify({"error": "班级不存在"}), 404
     try:
         delta = int(data.get("delta", 0))
     except (TypeError, ValueError):
@@ -1218,11 +1253,16 @@ def add_class_score(cid):
     if delta == 0:
         return jsonify({"error": "参数错误"}), 400
     db = get_db()
+    db.execute("BEGIN IMMEDIATE")
+    owned = own_class(cid)
+    if not owned:
+        return jsonify({"error": "班级不存在"}), 404
     groups = db.execute("SELECT id FROM groups WHERE class_id=?", (cid,)).fetchall()
     if not groups:
         return jsonify({"error": "该班级还没有小组"}), 404
     batch_id = uuid.uuid4().hex
-    occurred_at = beijing_now().strftime("%Y-%m-%d %H:%M:%S")
+    now = beijing_now()
+    occurred_at = now.strftime("%Y-%m-%d %H:%M:%S")
     for gr in groups:
         db.execute(
             "INSERT INTO transactions(group_id, class_id, delta, reason, batch_id, created_at) "
@@ -1230,15 +1270,23 @@ def add_class_score(cid):
             (gr["id"], cid, delta, reason, batch_id, occurred_at),
         )
     db.execute("UPDATE groups SET score = score + ? WHERE class_id=?", (delta, cid))
+    student_scores = []
+    if account_settings(db, owned["owner_id"])["class_score_updates_students"]:
+        db.execute(
+            "INSERT INTO student_score_entries "
+            "(class_id, student_id, batch_id, student_name, group_name, delta, reason, created_at) "
+            "SELECT class_id, id, ?, name, '全班', ?, ?, ? FROM students WHERE class_id=?",
+            (batch_id, delta, reason, occurred_at, cid),
+        )
+        student_scores = [{"id": row["id"], "score": row["score"]} for row in _students_json(db, cid)]
     for gr in groups:
         record_reward_milestones(db, gr["id"])
     assign_new_scores(db, [r[0] for r in db.execute("SELECT id FROM transactions WHERE batch_id=?", (batch_id,))])
-    record_monthly_rewards(db, current_user()["id"], beijing_now(), [gr["id"] for gr in groups])
-    db.commit()
-    rows = db.execute("SELECT id, score FROM groups WHERE class_id=?", (cid,)).fetchall()
-    scores = [{"id": r["id"], "score": r["score"]} for r in rows]
+    record_monthly_rewards(db, owned["owner_id"], now, [gr["id"] for gr in groups])
+    scores = _group_scores(db, [gr["id"] for gr in groups])
     transaction_ids = {r["group_id"]: r["id"] for r in db.execute(
         "SELECT id,group_id FROM transactions WHERE batch_id=? AND class_id=?", (batch_id,cid))}
+    db.commit()
     broadcast(
         {
             "kind": "class_score",
@@ -1248,6 +1296,7 @@ def add_class_score(cid):
             "delta": delta,
             "batch_id": batch_id,
             "scores": scores,
+            "student_scores": student_scores,
             "reason": reason,
             "at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         }
@@ -1260,6 +1309,7 @@ def add_class_score(cid):
             "delta": delta,
             "batch_id": batch_id,
             "scores": scores,
+            "student_scores": student_scores,
         }
     )
 
@@ -1274,7 +1324,7 @@ def undo(transaction_id=None):
     u = current_user()
     db.execute("BEGIN IMMEDIATE")
     # Explicit IDs target exactly the visible record; old clients retain latest-operation undo.
-    query = ("SELECT id,group_id,class_id,delta,batch_id,created_at FROM transactions "
+    query = ("SELECT id,group_id,class_id,delta,batch_id,created_at,applies_to_group FROM transactions "
              "WHERE class_id IN (SELECT id FROM classes WHERE owner_id=?)")
     params = [u["id"]]
     if transaction_id is not None:
@@ -1298,6 +1348,7 @@ def undo(transaction_id=None):
             [(beijing_now().strftime("%Y-%m-%d %H:%M:%S"), r["id"], u["id"]) for r in rows],
         )
         touch_lesson_records(db, [r["id"] for r in rows])
+        db.execute("DELETE FROM student_score_entries WHERE class_id=? AND batch_id=?", (t["class_id"], t["batch_id"]))
         db.execute("DELETE FROM transactions WHERE batch_id=? AND class_id=?", (t["batch_id"], t["class_id"]))
         record_monthly_rewards(db, u["id"], beijing_now(), [r["group_id"] for r in rows], periods={r["created_at"][:7] for r in rows})
         db.commit()
@@ -1314,14 +1365,17 @@ def undo(transaction_id=None):
                 "scores": scores,
             }
         )
-    db.execute("UPDATE groups SET score = score - ? WHERE id=?", (t["delta"], t["group_id"]))
-    db.execute(
-        "UPDATE monthly_score_entries SET voided_at=? WHERE transaction_id=? AND owner_id=?",
-        (beijing_now().strftime("%Y-%m-%d %H:%M:%S"), t["id"], u["id"]),
-    )
-    touch_lesson_records(db, [t["id"]])
+    if t["applies_to_group"]:
+        db.execute("UPDATE groups SET score = score - ? WHERE id=?", (t["delta"], t["group_id"]))
+        db.execute(
+            "UPDATE monthly_score_entries SET voided_at=? WHERE transaction_id=? AND owner_id=?",
+            (beijing_now().strftime("%Y-%m-%d %H:%M:%S"), t["id"], u["id"]),
+        )
+        touch_lesson_records(db, [t["id"]])
+    db.execute("DELETE FROM student_score_entries WHERE transaction_id=?", (t["id"],))
     db.execute("DELETE FROM transactions WHERE id=?", (t["id"],))
-    record_monthly_rewards(db, u["id"], beijing_now(), [t["group_id"]], periods=[t["created_at"][:7]])
+    if t["applies_to_group"]:
+        record_monthly_rewards(db, u["id"], beijing_now(), [t["group_id"]], periods=[t["created_at"][:7]])
     db.commit()
     scores = _group_scores(db, [t["group_id"]])
     broadcast({"kind": "undo", "client": client, "scores": scores})
@@ -1529,11 +1583,12 @@ def history():
     db = get_db()
     u = current_user()
     query = (
-        "SELECT t.id, t.delta, t.reason, t.created_at, t.group_id, t.batch_id, "
-        "g.name AS group_name, c.name AS class_name "
+        "SELECT t.id, t.delta, t.reason, t.created_at, t.group_id, t.batch_id, t.applies_to_group, "
+        "g.name AS group_name, c.name AS class_name, se.student_id, se.student_name "
         "FROM transactions t "
         "JOIN groups g ON g.id = t.group_id "
-        "JOIN classes c ON c.id = t.class_id"
+        "JOIN classes c ON c.id = t.class_id "
+        "LEFT JOIN student_score_entries se ON se.transaction_id=t.id"
     )
     query += " WHERE c.owner_id = ?"
     params = [u["id"]]
@@ -1542,7 +1597,7 @@ def history():
         params.append(cid)
     query += " ORDER BY t.id DESC LIMIT 100"
     rows = db.execute(query, params).fetchall()
-    return jsonify([dict(r) for r in rows])
+    return jsonify([{**dict(r), "applies_to_group": bool(r["applies_to_group"])} for r in rows])
 
 
 # ---------------------------------------------------------------------------
@@ -1637,6 +1692,7 @@ def create_archive():
 def export_data():
     db = get_db()
     u = current_user()
+    db.execute("BEGIN")
     classes = db.execute(
         "SELECT * FROM classes WHERE owner_id=? ORDER BY id", (u["id"],)
     ).fetchall()
@@ -1667,12 +1723,17 @@ def export_data():
                 "name": c["name"],
                 "groups": group_data,
                 "students": [dict(s) for s in students],
+                "student_scores": [dict(row) for row in db.execute(
+                    "SELECT student_id, student_name, group_name, delta, reason, created_at "
+                    "FROM student_score_entries WHERE class_id=? ORDER BY id",
+                    (c["id"],),
+                )],
             }
         )
-    # version 8：保留账号的网站设置；旧版备份仍可导入。
+    # version 9：保存个人积分明细；旧版备份仍可导入。
     return jsonify(
         {
-            "version": 8,
+            "version": 9,
             "exported_at": datetime.now().isoformat(),
             "reward_step": reward_step_for_user(db, u["id"]),
             "monthly_reward_goal": monthly_settings(db, u["id"]),
@@ -1690,6 +1751,17 @@ def export_data():
 def import_data():
     data = request.get_json(silent=True) or {}
     classes = data.get("classes", [])
+    for c in classes:
+        entries = c.get("student_scores", [])
+        if not isinstance(entries, list) or any(
+            not isinstance(entry, dict)
+            or type(entry.get("delta")) is not int
+            or not -(2**63) <= entry["delta"] < 2**63
+            or not all(isinstance(entry.get(key), str) for key in ("student_name", "group_name", "reason", "created_at"))
+            or (entry.get("student_id") is not None and type(entry["student_id"]) is not int)
+            for entry in entries
+        ):
+            return jsonify({"error": "备份中的个人积分记录无效"}), 400
     db = get_db()
     u = current_user()
     if 'app_settings' in data:
@@ -1786,8 +1858,9 @@ def import_data():
                          opportunity.get("created_at") or datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                          opportunity.get("completed_at") if completed else None),
                     )
+        student_ids = {}
         for s in c.get("students", []) or []:
-            db.execute(
+            student_cursor = db.execute(
                 "INSERT INTO students(class_id, group_id, name, sort_order) VALUES(?,?,?,?)",
                 (
                     cid,
@@ -1796,6 +1869,14 @@ def import_data():
                     int(s.get("sort_order", 0)),
                 ),
             )
+            if s.get("id") is not None:
+                student_ids[s["id"]] = student_cursor.lastrowid
+        db.executemany(
+            "INSERT INTO student_score_entries (class_id, student_id, student_name, group_name, delta, reason, created_at) "
+            "VALUES (?,?,?,?,?,?,?)",
+            [(cid, student_ids.get(entry.get("student_id")), entry["student_name"], entry["group_name"],
+              entry["delta"], entry["reason"], entry["created_at"]) for entry in c.get("student_scores", [])],
+        )
     db.commit()
     broadcast()
     return jsonify({"ok": True})

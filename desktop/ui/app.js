@@ -166,8 +166,12 @@ bridge.onEvent(({ type, data }) => {
   state.seq = data.seq;
   if (gap) void refresh();
   if (data.client === client) return;
-  if (data.kind === 'score') { const g = group(data.group_id); if (g) { g.score = data.score; say(g.name, data.delta, data.class_id, true); } }
-  else if (data.kind === 'class_score') { setScores(data.scores); say('全班', data.delta, data.class_id, true); }
+  if (data.kind === 'score') {
+    const g = group(data.group_id);
+    if (g) g.score = data.score;
+    const groupName = data.group_name || g?.name;
+    if (groupName) say(groupName + (data.student_name || ''), data.delta, data.class_id, true);
+  } else if (data.kind === 'class_score') { setScores(data.scores); say('全班', data.delta, data.class_id, true); }
   else if (data.kind === 'undo') setScores(data.scores);
   else { void refresh(); return; }
   render();

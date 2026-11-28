@@ -23,7 +23,7 @@ def init_lessons(db):
         db.execute("UPDATE monthly_score_entries SET reason=COALESCE((SELECT reason FROM transactions WHERE id=transaction_id),''),batch_id=(SELECT batch_id FROM transactions WHERE id=transaction_id)")
     db.executescript("""
         DROP TRIGGER IF EXISTS monthly_transaction_insert;
-        CREATE TRIGGER monthly_transaction_insert AFTER INSERT ON transactions BEGIN
+        CREATE TRIGGER monthly_transaction_insert AFTER INSERT ON transactions WHEN NEW.applies_to_group=1 BEGIN
             INSERT INTO monthly_score_entries(transaction_id,owner_id,class_id,group_id,delta,occurred_at,reason,batch_id)
             SELECT NEW.id,c.owner_id,NEW.class_id,NEW.group_id,NEW.delta,NEW.created_at,NEW.reason,NEW.batch_id
             FROM classes c WHERE c.id=NEW.class_id;

@@ -83,8 +83,10 @@ let siteSettingsRequest = 0;
 let siteSettingsLoaded = false;
 let siteSettingsSpecific = false;
 let siteSettingsDateDraft = '';
-function renderSiteSettingsRange() {
+function renderSiteSettings() {
   const disabled = !siteSettingsLoaded || siteSettingsBusy;
+  $('#student-score-updates-group').disabled = disabled;
+  $('#class-score-updates-students').disabled = disabled;
   $('#average-start-clear').disabled = disabled;
   $('#average-start-specific').disabled = disabled;
   $('#average-start-clear').setAttribute('aria-pressed', String(!siteSettingsSpecific));
@@ -98,17 +100,19 @@ function setSiteSettingsRange(specific) {
   if ($('#average-start-date').value) siteSettingsDateDraft = $('#average-start-date').value;
   siteSettingsSpecific = specific;
   $('#average-start-date').value = specific ? siteSettingsDateDraft || beijingMonth() + '-01' : '';
-  renderSiteSettingsRange();
+  renderSiteSettings();
 }
 async function openSiteSettings() {
   closeBackupMenu();
   const version = ++siteSettingsRequest;
   $('#site-settings-error').textContent = '';
   $('#average-start-date').value = '';
+  $('#student-score-updates-group').checked = true;
+  $('#class-score-updates-students').checked = false;
   siteSettingsLoaded = false;
   siteSettingsSpecific = false;
   siteSettingsDateDraft = '';
-  renderSiteSettingsRange();
+  renderSiteSettings();
   $('#site-settings-save').disabled = true;
   $('#site-settings-modal').classList.remove('hidden');
   $('#site-settings-close').focus();
@@ -116,10 +120,12 @@ async function openSiteSettings() {
     const data = await api('/api/settings');
     if (version !== siteSettingsRequest) return;
     $('#average-start-date').value = data.average_start_date || '';
+    $('#student-score-updates-group').checked = data.student_score_updates_group !== false;
+    $('#class-score-updates-students').checked = data.class_score_updates_students === true;
     siteSettingsDateDraft = data.average_start_date || '';
     siteSettingsSpecific = !!data.average_start_date;
     siteSettingsLoaded = true;
-    renderSiteSettingsRange();
+    renderSiteSettings();
     $('#site-settings-save').disabled = false;
   } catch (err) { if (version === siteSettingsRequest) $('#site-settings-error').textContent = err.message; }
 }
@@ -139,18 +145,23 @@ async function saveSiteSettings(e) {
   e.preventDefault();
   if (siteSettingsBusy || $('#site-settings-save').disabled) return;
   siteSettingsBusy = true;
-  renderSiteSettingsRange();
+  renderSiteSettings();
   $('#site-settings-save').disabled = true;
   $('#site-settings-error').textContent = '';
   const version = siteSettingsRequest;
   try {
-    await api('/api/settings', { method: 'PUT', body: { average_start_date: $('#average-start-date').value || null, client: CLIENT_ID } });
+    await api('/api/settings', { method: 'PUT', body: {
+      average_start_date: $('#average-start-date').value || null,
+      student_score_updates_group: $('#student-score-updates-group').checked,
+      class_score_updates_students: $('#class-score-updates-students').checked,
+      client: CLIENT_ID,
+    } });
     if (version !== siteSettingsRequest) return;
     invalidateAverageSettings();
     siteSettingsBusy = false;
     closeSiteSettings();
   } catch (err) { if (version === siteSettingsRequest) $('#site-settings-error').textContent = err.message; }
-  finally { siteSettingsBusy = false; $('#site-settings-save').disabled = false; renderSiteSettingsRange(); }
+  finally { siteSettingsBusy = false; $('#site-settings-save').disabled = false; renderSiteSettings(); }
 }
 
 let monthlyGoalBusy = false;
@@ -548,7 +559,7 @@ async function api(path, opts = {}) {
     cfg.headers['Content-Type'] = 'application/json';
   }
   const mutating = (cfg.method || 'GET').toUpperCase() !== 'GET' && !path.endsWith('/preview');
-  const authRequest = /^\/api\/(login|register|logout)(?:[?#]|$)/.test(path);
+  const authRequest = /^\/api\/(login|logout)(?:[?#]|$)/.test(path);
   if (mutating && !authRequest && (!sessionVerified || !dataReady)) {
     if (window.ReactNativeWebView) {
       window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'operation-blocked' }));
@@ -589,15 +600,17 @@ function showLogin() {
   dataReady = false;
   sseConnected = false;
   if (es) es.close();
+  es = null;
+  sseCursor = '';
+  clearVoiceQueue();
   state.authed = false;
   state.user = null;
   document.dispatchEvent(new Event('jiafen:lesson-session-ended'));
   $('#group-create-modal').classList.add('hidden');
+  $('#group-students-modal')?.close();
   $('#app').classList.add('hidden');
   $('#login').classList.remove('hidden');
   $('#login-pw').value = '';
-  $('#reg-pw').value = '';
-  showLoginView(true);
   $('#login-err').textContent = '';
   renderSyncStatus();
 }
@@ -615,7 +628,7 @@ function hardenPasswordFields() {
   const canMask = !!(window.CSS && CSS.supports && CSS.supports('-webkit-text-security', 'disc'));
   // 登录框现在有真正的用户名字段，交给浏览器正常保存即可；
   // 这里只处理「没有用户名、要求重新输密码」的框，避免浏览器把它们当登录表单存起来
-  ['#reset-pw', '#pw-old', '#pw-new', '#reg-pw'].forEach(sel => {
+  ['#reset-pw', '#pw-old', '#pw-new'].forEach(sel => {
     const el = $(sel);
     if (!el || el.dataset.hardened) return;
     el.dataset.hardened = '1';
@@ -722,15 +735,18 @@ function updateProjectorScores() {
   });
 }
 
+const QUICK_DELTAS = [1, 2, 3, -1, -2, -3];
+const signedScore = value => value > 0 ? '+' + value : String(value);
+
 function groupCard(g, ranks) {
-  const q = [[1, '+1'], [2, '+2'], [3, '+3'], [-1, '-1'], [-2, '-2'], [-3, '-3']];
   const rk = ranks.get(g.id);
   const rankBadge = rk != null ? rankBadgeHTML(rk) : '';
   return `
   <div class="group-card" data-gid="${g.id}" style="--c:${esc(g.color)}">
     <div class="group-head">
       <span class="dot"></span>
-      <span class="gname" title="${esc(g.name)}">${esc(g.name)}</span>
+      <button class="gname group-students-open" type="button" aria-haspopup="dialog"
+        aria-label="打开${esc(g.name)}组员名单" title="${esc(g.name)} · 组员名单">${esc(g.name)}</button>
       <div class="group-meta">${rankBadge}<div class="group-tools">
         <button class="icon-btn drag-handle" drag-gid="${g.id}" title="长按拖拽调整顺序" aria-label="调整小组顺序">☰</button>
         <button class="icon-btn" onclick="renameGroup(${g.id})" title="编辑小组" aria-label="编辑小组">✎</button>
@@ -739,7 +755,7 @@ function groupCard(g, ranks) {
     </div>
     <div class="group-score-row"><div class="gscore">${g.score}</div></div>
     <div class="quick">
-      ${q.map(([v, l]) => `<button class="qbtn ${v > 0 ? 'up' : 'down'}" data-delta="${v}" onclick="addScore(${g.id},${v})">${l}</button>`).join('')}
+      ${QUICK_DELTAS.map(v => `<button class="qbtn ${v > 0 ? 'up' : 'down'}" data-delta="${v}" onclick="addScore(${g.id},${v})">${signedScore(v)}</button>`).join('')}
     </div>
   </div>`;
 }
@@ -994,7 +1010,7 @@ function renderHistory() {
   });
   el.innerHTML = items.map(h => {
     const base = h.batch_id ? `全班 · ${h.count}组` : h.group_name;
-    const label = h.class_name ? `${h.class_name} · ${base}` : base;
+    const label = [h.student_name, h.class_name, base, h.applies_to_group === false && '仅个人'].filter(Boolean).join(' · ');
     return `
     <div class="hist-item">
       <span class="hist-delta ${h.delta > 0 ? 'pos' : 'neg'}">${h.delta > 0 ? '+' : ''}${h.delta}</span>
@@ -1037,6 +1053,7 @@ function setGroupScore(gid, score, rerender = true) {
   // 名单窗口开着的话，组头上的「小组分」也跟着变，但不动名单本身
   const pill = document.querySelector('#roster-body .roster-group[data-gid="' + gid + '"] .rg-score');
   if (pill) pill.textContent = '小组分 ' + score;
+  if (groupStudentsId === gid) $('#group-students-score').textContent = score;
   if (rerender) refreshScoreViews();
 }
 function setGroupScores(list) {
@@ -1099,6 +1116,8 @@ function renderDashboard() {
   renderLeaderboard();
   renderHistory();
   renderProjector();
+  renderGroupStudents();
+  refreshOpenStudentHistories();
 }
 function showStartupSnapshot(saved) {
   state.user = saved.user;
@@ -1162,6 +1181,8 @@ async function refresh() {
 
 // 切回本页/重新聚焦时对账一次，避免长时间不刷新造成状态漂移
 function reconcileIfStale() {
+  if (!state.authed) return;
+  if (!sseConnected || Date.now() - lastSseAt > 45000) openSSE();
   // 手正在屏幕上操作时先别刷，否则重建会把「按下的那一次点击」吞掉
   if (Date.now() - lastInteractAt < 1500) return;
   if (Date.now() - lastRefreshAt > 20000) refresh();
@@ -1169,31 +1190,54 @@ function reconcileIfStale() {
 
 // ---------------- 操作 ----------------
 // 记分：先本地立即生效（点击零延迟），再发请求；失败回滚
-async function addScore(gid, delta, reason = '') {
+async function addScore(gid, delta, reason = '', studentId = null) {
   const g = findGroup(gid);
   if (!g) { alert('小组不存在，请刷新页面'); return; }
+  const student = studentId === null ? null : findStudent(studentId);
+  if (studentId !== null && student?.stu.group_id !== gid) {
+    alert('学生已不在这个小组，请刷新名单后重试');
+    return;
+  }
+  if (student && pendingStudentScores.has(studentId)) return;
+  if (student) {
+    pendingStudentScores.add(studentId);
+    renderGroupStudentPoints();
+  }
+  const user = state.user;
   const prev = g.score;
-  addPendingDelta(gid, delta);
-  setGroupScore(gid, prev + delta);
-  announceScore(g.name, delta);
+  if (!student) {
+    addPendingDelta(gid, delta);
+    setGroupScore(gid, prev + delta);
+  }
+  announceScore(g.name + (student?.stu.name || ''), delta);
   try {
     const res = await api('/api/score', {
       method: 'POST',
-      body: { group_id: gid, delta, reason, client: CLIENT_ID },
+      body: { group_id: gid, delta, reason, client: CLIENT_ID, ...(student ? { student_id: studentId } : {}) },
     });
-    // 还有别的加分在路上时，按服务端的权威值 + 未落地的增量显示，避免来回跳
-    const stillPending = dropPendingDelta(gid, delta);
-    if (typeof res.score === 'number') setGroupScore(gid, res.score + stillPending);
-    const cls = state.classes.find(c => c.groups.includes(g));
+    const stillPending = student ? (pendingDeltas.get(gid) || 0) : dropPendingDelta(gid, delta);
+    if (state.user?.id !== user?.id) return;
+    if (typeof res.score === 'number' && res.applies_to_group !== false) setGroupScore(gid, res.score + stillPending);
+    if (student) setPersonalScore(studentId, res.student_score);
+    const cls = findClassOfGroup(gid);
     prependHistoryLocal({
       id: res.transaction_id || ('local-' + Date.now()), delta, reason, created_at: localStamp(),
       group_id: gid, batch_id: null, group_name: g.name,
       class_name: cls ? cls.name : '',
+      student_name: res.student_name || '',
+      applies_to_group: res.applies_to_group,
     });
   } catch (e) {
-    dropPendingDelta(gid, delta);
-    setGroupScore(gid, prev);
+    if (!student) dropPendingDelta(gid, delta);
+    if (state.user?.id !== user?.id) return;
+    if (!student) setGroupScore(gid, (findGroup(gid)?.score ?? prev + delta) - delta);
+    if (student) void syncClassRoster(student.cls.id);
     alert(e.message);
+  } finally {
+    if (student) {
+      pendingStudentScores.delete(studentId);
+      renderGroupStudentPoints();
+    }
   }
 }
 // 全班加减分：本班每个小组同时加减同一个分值
@@ -1215,6 +1259,7 @@ async function addClassScore(delta, reason = '') {
     if (Array.isArray(res.scores)) {
       setGroupScores(res.scores.map(s => ({ id: s.id, score: s.score + (pendingDeltas.get(s.id) || 0) })));
     }
+    if (res.student_scores?.length) setClassStudentScores(cls.id, res.student_scores);
     const batchId = res.batch_id || ('local-' + Date.now());
     const stamp = localStamp();
     const entries = cls.groups.map(g => ({
@@ -1240,7 +1285,8 @@ function applyClassCustom() {
 }
 let recordUndoBusy = false;
 function historyUndoDescription(h) {
-  return `${h.class_name || ''} ${h.batch_id ? '全班' : (h.group_name || '小组')} · ${h.created_at} · ${h.delta > 0 ? '+' : ''}${h.delta}分`;
+  const subject = h.batch_id ? '全班' : [h.group_name || '小组', h.student_name].filter(Boolean).join(' · ');
+  return `${h.class_name || ''} ${subject} · ${h.created_at} · ${signedScore(h.delta)}分`;
 }
 async function undoHistoryRecord(id, description, batch = false) {
   if (recordUndoBusy || !Number.isInteger(id) || id <= 0) return false;
@@ -1493,28 +1539,9 @@ async function saveProfile() {
   } catch (e) { $('#account-err').textContent = e.message; }
 }
 
-// 注册新账号（需要注册口令）
-async function doRegister() {
-  const username = $('#reg-name').value.trim();
-  const password = $('#reg-pw').value;
-  if (!username || !password) { $('#login-err').textContent = '请填写用户名和密码'; return; }
-  try {
-    const res = await api('/api/register', { method: 'POST', body: { username, password } });
-    state.user = res.user || null;
-    $('#reg-pw').value = '';
-    showLoginView(true);   // 收起注册表单
-    await bootstrap();
-  } catch (e) { $('#login-err').textContent = e.message; }
-}
-
-function showLoginView(isLogin) {
-  $('#login-form').classList.toggle('hidden', !isLogin);
-  $('#register-form').classList.toggle('hidden', isLogin);
-  $('#login-err').textContent = '';
-}
 let es = null;
+let sseCursor = '';
 let lastSeq = 0;
-let sseOpened = 0;
 let lastSseAt = 0;
 let sseWatchdog = null;
 let sseConnected = false;
@@ -1533,12 +1560,17 @@ function renderSyncStatus() {
 
 function openSSE() {
   if (es) es.close();
-  es = new EventSource('/api/events');
+  const source = new EventSource('/api/events' + (sseCursor ? '?after=' + encodeURIComponent(sseCursor) : ''));
+  es = source;
   const handledEvents = new Set();
-
-  es.addEventListener('connected', (ev) => {
-    sseOpened++;
+  const rememberCursor = (ev) => {
+    if (ev.lastEventId) sseCursor = ev.lastEventId;
     lastSseAt = Date.now();
+  };
+
+  source.addEventListener('connected', (ev) => {
+    if (source !== es) return;
+    rememberCursor(ev);
     sseConnected = true;
     renderSyncStatus();
     let d = {};
@@ -1549,8 +1581,9 @@ function openSSE() {
     refreshRewards();
   });
 
-  es.addEventListener('update', (ev) => {
-    lastSseAt = Date.now();
+  source.addEventListener('update', (ev) => {
+    if (source !== es) return;
+    rememberCursor(ev);
     let data = {};
     try { data = JSON.parse(ev.data || '{}'); } catch (_) { data = {}; }
     let needsReconcile = false;
@@ -1572,13 +1605,26 @@ function openSSE() {
     if (needsReconcile) refresh();
   });
 
-  es.addEventListener('ping', () => {
+  source.addEventListener('score_replay', (ev) => {
+    if (source !== es || ev.lastEventId === sseCursor) return;
+    rememberCursor(ev);
+    let data;
+    try { data = JSON.parse(ev.data); } catch (_) { return; }
+    if (data.client !== CLIENT_ID) announceRemoteScore(data);
+  });
+
+  source.addEventListener('ping', () => {
+    if (source !== es) return;
     lastSseAt = Date.now();
     sseConnected = true;
     renderSyncStatus();
   });
 
-  es.onerror = () => { sseConnected = false; renderSyncStatus(); };
+  source.onerror = () => {
+    if (source !== es) return;
+    sseConnected = false;
+    renderSyncStatus();
+  };
 }
 
 function startSseWatchdog() {
@@ -1588,7 +1634,6 @@ function startSseWatchdog() {
     if (document.hidden || !state.authed) return;
     // 服务端每 15 秒发一次 ping；超过 45 秒无任何消息视为连接卡死，重连并对账
     if (Date.now() - lastSseAt > 45000) {
-      try { if (es) es.close(); } catch (_) {}
       openSSE();
       refresh();
     }
@@ -1603,12 +1648,20 @@ async function syncClassRoster(cid) {
     const cls = state.classes.find(c => c.id === cid);
     if (cls) cls.students = list;
     renderSidebar();
+    renderGroupStudents();
     if (state.rosterOpen && state.currentClassId === cid
         && rosterSig(getCurrentClass()) !== state.rosterSig) renderRoster();
   } catch (e) { refresh(); }
 }
 
 // 其它设备的改动：能局部更新就局部更新，只有结构性变化才整页重新拉取
+function announceRemoteScore(data) {
+  const name = data.kind === 'class_score'
+    ? '全班'
+    : (data.group_name || findGroup(data.group_id)?.name || '小组') + (data.student_name || '');
+  announceScore(name, data.delta);
+}
+
 function handleRemoteUpdate(data) {
   if (data.kind === 'settings') { invalidateAverageSettings(); return; }
   if (typeof document !== 'undefined') document.dispatchEvent(new CustomEvent('jiafen:lessons', { detail: data }));
@@ -1621,21 +1674,26 @@ function handleRemoteUpdate(data) {
     return;
   }
   if (data.kind === 'score' && typeof data.score === 'number') {
-    setGroupScore(data.group_id, data.score);
+    if (data.applies_to_group !== false) setGroupScore(data.group_id, data.score);
     const g = findGroup(data.group_id);
     const cls = findClassOfGroup(data.group_id);
-    announceScore(g ? g.name : '小组', data.delta);
+    if (Number.isInteger(data.student_id)) setPersonalScore(data.student_id, data.student_score);
+    const groupName = data.group_name || g?.name || '';
+    announceRemoteScore(data);
     prependHistoryLocal({
       id: data.transaction_id || ('remote-' + Date.now() + '-' + data.group_id), delta: data.delta,
       reason: data.reason || '', created_at: data.at || localStamp(),
       group_id: data.group_id, batch_id: null,
-      group_name: g ? g.name : '', class_name: cls ? cls.name : '',
+      group_name: groupName, class_name: cls ? cls.name : '',
+      student_name: data.student_name || '',
+      applies_to_group: data.applies_to_group,
     });
     return;
   }
   if (data.kind === 'class_score' && Array.isArray(data.scores)) {
     setGroupScores(data.scores);
-    announceScore('全班', data.delta);
+    if (data.student_scores?.length) setClassStudentScores(data.class_id, data.student_scores);
+    announceRemoteScore(data);
     const stamp = data.at || localStamp();
     const cls = state.classes.find(c => c.id === data.class_id);
     const entries = data.scores.map(s => {
@@ -1769,12 +1827,13 @@ function cancelProjectorPress() { projPress = null; }
 
 // ---------------- 语音播报（浏览器自带 TTS） ----------------
 const VOICE_KEY = 'jiafen.voiceOn';
+const VOICE_MAX_AGE = 30000;
 // 默认开启：只有本机明确关过（存了 '0'）才保持关闭
 const voiceStored = localStorage.getItem(VOICE_KEY);
 let voiceOn = voiceStored === null ? true : voiceStored === '1';
-let voicePrimed = false;
-let voiceQueue = [];
-let voiceSpeaking = false;
+let voiceNeedsGesture = navigator.userActivation?.hasBeenActive === false;
+const voiceQueue = [];
+let activeVoice = null;
 
 function voiceSupported() {
   return typeof speechSynthesis !== 'undefined' && typeof SpeechSynthesisUtterance !== 'undefined';
@@ -1799,8 +1858,7 @@ function pickVoice() {
   const voices = speechSynthesis.getVoices() || [];
   if (!voices.length) return null;
   const isOnline = (v) => /online|natural/i.test(v.name);
-  const zh = voices.filter(v => /^zh/i.test(v.lang));
-  const pool = zh.length ? zh : voices;
+  const pool = voices.filter(v => /^zh/i.test(v.lang));
   const zhCN = pool.filter(v => /zh[-_]CN/i.test(v.lang));
   // 优先设备本地音色（Windows 自带，如 Microsoft Huihui）：延迟低、断网也能用；
   // 在线音色（Microsoft Xiaoxiao Online 等）要联网合成、首字延迟高，只作兜底
@@ -1814,46 +1872,83 @@ function pickVoice() {
 }
 
 function drainVoiceQueue() {
-  if (voiceSpeaking || !voiceQueue.length || !voiceSupported()) return;
-  voiceSpeaking = true;
-  const text = voiceQueue.shift();
-  const u = new SpeechSynthesisUtterance(text);
+  if (!voiceOn || voiceNeedsGesture || activeVoice || !voiceSupported()) return;
+  while (voiceQueue.length && Date.now() - voiceQueue[0].at > VOICE_MAX_AGE) voiceQueue.shift();
+  if (!voiceQueue.length) return;
+  const job = voiceQueue.shift();
+  const u = new SpeechSynthesisUtterance(job.text);
   u.lang = 'zh-CN';
-  const v = pickVoice();
+  const v = !job.retried && pickVoice();
   if (v) u.voice = v;
   u.rate = 1.1;
-  u.pitch = 1;
-  u.volume = 1;
-  const done = () => { voiceSpeaking = false; drainVoiceQueue(); };
-  u.onend = done;
-  u.onerror = done;
-  try { speechSynthesis.speak(u); } catch (_) { done(); }
+  const playback = { timer: null };
+  activeVoice = playback;
+  let started = false;
+  const finish = (error, cancel = false) => {
+    if (activeVoice !== playback) return;
+    clearTimeout(playback.timer);
+    activeVoice = null;
+    if (cancel) speechSynthesis.cancel();
+    if (error === 'not-allowed' && !started) {
+      voiceNeedsGesture = true;
+      voiceQueue.unshift(job);
+      renderVoiceButtons();
+    } else if (error && !started && !job.retried && !['canceled', 'interrupted'].includes(error)) {
+      job.retried = true;
+      voiceQueue.unshift(job);
+    }
+    drainVoiceQueue();
+  };
+  u.onstart = () => {
+    if (activeVoice !== playback) return;
+    started = true;
+    clearTimeout(playback.timer);
+    playback.timer = setTimeout(() => finish('timeout', true), 12000);
+  };
+  u.onend = () => finish();
+  u.onerror = (event) => finish(event.error || 'synthesis-failed');
+  playback.timer = setTimeout(() => finish('timeout', true), 5000);
+  try {
+    if (speechSynthesis.paused) speechSynthesis.resume();
+    speechSynthesis.speak(u);
+  } catch (_) { finish('synthesis-failed', true); }
 }
 
 function speak(text) {
   if (!voiceOn || !voiceSupported()) return;
-  if (voiceQueue.length > 5) voiceQueue.length = 5;   // 积压太多就丢弃，避免无限延迟
-  voiceQueue.push(text);
+  if (voiceQueue.length >= 24) voiceQueue.shift();
+  voiceQueue.push({ text, at: Date.now(), retried: false });
   drainVoiceQueue();
 }
 
-// 浏览器要求页面被用户操作过才允许发声。默认开启时，第一次点击/按键先放一条
-// 静音语音解锁，这样即使第一条播报是别台设备触发的，也能正常出声。
-function primeVoiceOnce() {
-  if (voicePrimed || !voiceSupported()) return;
-  voicePrimed = true;
-  document.removeEventListener('pointerdown', primeVoiceOnce);
-  document.removeEventListener('keydown', primeVoiceOnce);
-  if (!voiceOn) return;
-  try {
-    const u = new SpeechSynthesisUtterance(' ');
-    u.volume = 0;
-    u.lang = 'zh-CN';
-    speechSynthesis.speak(u);
-  } catch (_) {}
+function clearVoiceQueue() {
+  voiceQueue.length = 0;
+  if (!activeVoice) return;
+  clearTimeout(activeVoice.timer);
+  activeVoice = null;
+  speechSynthesis.cancel();
 }
 
-// label 用小组名或「全班」；每次加减分立刻播一句，不做连点合并
+function unlockVoiceOnInteraction(event) {
+  if (!voiceOn || !voiceNeedsGesture || !event.isTrusted ||
+      event.target.closest?.('#btn-voice, #projector-voice')) return;
+  voiceNeedsGesture = false;
+  renderVoiceButtons();
+  drainVoiceQueue();
+}
+
+function toggleVoice() {
+  if (voiceOn && voiceNeedsGesture) {
+    voiceNeedsGesture = false;
+    renderVoiceButtons();
+    drainVoiceQueue();
+    if (!activeVoice) speak('语音播报已开启');
+    return;
+  }
+  setVoiceOn(!voiceOn);
+}
+
+// label 可以是小组、学生所在组和姓名，或「全班」。每次记分单独播报。
 function announceScore(label, delta) {
   if (!voiceOn || !voiceSupported() || !delta) return;
   speak(label + (delta > 0 ? '加' : '扣') + cnNum(delta) + '分');
@@ -1861,15 +1956,16 @@ function announceScore(label, delta) {
 
 function renderVoiceButtons() {
   const top = $('#btn-voice');
+  const needsGesture = voiceOn && voiceNeedsGesture;
   if (top) {
     top.classList.toggle('voice-on', voiceOn);
-    top.textContent = voiceOn ? '🔊 语音播报' : '🔈 语音播报';
-    top.title = voiceOn ? '语音播报已开启，点一下关闭' : '语音播报已关闭，点一下开启';
+    top.textContent = needsGesture ? '🔊 启用播报' : voiceOn ? '🔊 语音播报' : '🔈 语音播报';
+    top.title = needsGesture ? '点击启用本页声音' : voiceOn ? '语音播报已开启，点一下关闭' : '语音播报已关闭，点一下开启';
   }
   const pj = $('#projector-voice');
   if (pj) {
     pj.classList.toggle('voice-on', voiceOn);
-    pj.textContent = voiceOn ? '🔊 语音：开' : '🔈 语音：关';
+    pj.textContent = needsGesture ? '🔊 启用播报' : voiceOn ? '🔊 语音：开' : '🔈 语音：关';
   }
 }
 
@@ -1877,14 +1973,115 @@ function setVoiceOn(on) {
   const was = voiceOn;
   voiceOn = !!on;
   localStorage.setItem(VOICE_KEY, voiceOn ? '1' : '0');
-  if (!voiceOn) {
-    voiceQueue = [];
-    voiceSpeaking = false;
-    if (voiceSupported()) { try { speechSynthesis.cancel(); } catch (_) {} }
-  }
+  if (!voiceOn) clearVoiceQueue();
+  else voiceNeedsGesture = false;
   renderVoiceButtons();
   // 打开时念一句试听，方便当场确认音量和音色
   if (voiceOn && !was) speak('语音播报已开启');
+}
+
+// ---------------- 小组组员积分 ----------------
+let groupStudentsId = null;
+const pendingStudentScores = new Set();
+const studentHistoryRequests = new WeakMap();
+
+function openGroupStudents(gid) {
+  if (!getCurrentClass()?.groups.some(g => g.id === gid)) return;
+  groupStudentsId = gid;
+  const dialog = $('#group-students-modal');
+  dialog.showModal();
+  renderGroupStudents();
+}
+
+function renderGroupStudents() {
+  const dialog = $('#group-students-modal');
+  if (!dialog?.open) return;
+  const cls = getCurrentClass();
+  const group = cls?.groups.find(g => g.id === groupStudentsId);
+  if (!group) { dialog.close(); return; }
+  dialog.style.setProperty('--group-accent', group.color || '#3b82f6');
+  const title = $('#group-students-title');
+  title.textContent = title.title = group.name;
+  $('#group-students-score').textContent = group.score;
+  const list = $('#group-students-list');
+  const students = studentsOfGroup(cls, group.id);
+  const members = JSON.stringify(students.map(s => [s.id, s.name]));
+  if (list.dataset.members !== members) {
+    list.dataset.members = members;
+    list.innerHTML = students.length ? students.map(stu => `
+      <div class="group-student-row" data-student-score-id="${stu.id}">
+        <button type="button" class="group-student-name" data-student-history aria-expanded="false"
+          aria-controls="student-score-records-${stu.id}" title="查看记分明细">${esc(stu.name)}</button>
+        <div class="group-student-quick" role="group" aria-label="${esc(stu.name)}个人记分">
+          <button type="button" class="qbtn up" data-student-delta="1" aria-label="${esc(stu.name)}加1分">+1</button>
+          <span class="group-student-total" title="个人积分"><b class="student-points">0</b></span>
+          <button type="button" class="qbtn down" data-student-delta="-1" aria-label="${esc(stu.name)}减1分">−1</button>
+        </div>
+        <div id="student-score-records-${stu.id}" class="student-score-records hidden"></div>
+      </div>`).join('') : '<div class="empty">这个小组还没有组员，可在「班级名单」中添加。</div>';
+  }
+  renderGroupStudentPoints();
+}
+
+function renderGroupStudentPoints() {
+  if (!$('#group-students-modal')?.open) return;
+  const students = new Map(rosterStudents(getCurrentClass()).map(stu => [stu.id, stu]));
+  $('#group-students-list').querySelectorAll('[data-student-score-id]').forEach(row => {
+    const id = Number(row.dataset.studentScoreId);
+    row.querySelector('.student-points').textContent = students.get(id)?.score ?? 0;
+    row.querySelectorAll('[data-student-delta]').forEach(button => {
+      button.disabled = pendingStudentScores.has(id);
+    });
+  });
+}
+
+function setPersonalScore(id, score) {
+  const student = findStudent(id)?.stu;
+  if (student && typeof score === 'number') student.score = score;
+  renderGroupStudentPoints();
+  refreshOpenStudentHistories(id);
+}
+
+function setClassStudentScores(classId, scores) {
+  const cls = state.classes.find(item => item.id === classId);
+  if (!cls) return;
+  const byId = new Map(scores.map(item => [item.id, item.score]));
+  for (const student of rosterStudents(cls)) {
+    if (byId.has(student.id)) student.score = byId.get(student.id);
+  }
+  if (getCurrentClass()?.id === classId) {
+    renderGroupStudentPoints();
+    refreshOpenStudentHistories();
+  }
+}
+
+function refreshOpenStudentHistories(id = null) {
+  if (!$('#group-students-modal')?.open) return;
+  $('#group-students-list').querySelectorAll('.student-score-records:not(.hidden)').forEach(body => {
+    if (id === null || Number(body.parentElement.dataset.studentScoreId) === id) {
+      void loadStudentScoreHistory(body);
+    }
+  });
+}
+
+async function loadStudentScoreHistory(body) {
+  const id = Number(body.parentElement.dataset.studentScoreId);
+  const token = {};
+  studentHistoryRequests.set(body, token);
+  if (!body.textContent) body.textContent = '正在加载…';
+  const current = () => body.isConnected && !body.classList.contains('hidden') && studentHistoryRequests.get(body) === token;
+  try {
+    const entries = await api(`/api/students/${id}/score-history`);
+    if (!current()) return;
+    body.innerHTML = entries.length ? entries.map(entry => `
+      <div class="student-score-record">
+        <strong class="hist-delta ${entry.delta > 0 ? 'pos' : 'neg'}">${signedScore(entry.delta)}</strong>
+        <span>${esc(entry.group_name)}${entry.reason ? ' · ' + esc(entry.reason) : ''}</span>
+        <time>${esc(entry.created_at.slice(0, 16))}</time>
+      </div>`).join('') : '暂无个人记分记录';
+  } catch (error) {
+    if (current()) body.textContent = error.message;
+  }
 }
 
 // ---------------- 班级名单 ----------------
@@ -3163,10 +3360,10 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#account-modal').addEventListener('click', e => { if (e.target === e.currentTarget) closeAccount(); });
   $('#pw-save').addEventListener('click', saveMyPassword);
   $('#profile-save').addEventListener('click', saveProfile);
-  $('#show-register').addEventListener('click', e => { e.preventDefault(); showLoginView(false); });
-  $('#show-login').addEventListener('click', e => { e.preventDefault(); showLoginView(true); });
-  $('#register-btn').addEventListener('click', doRegister);
-  $('#reg-pw').addEventListener('keydown', e => { if (e.key === 'Enter') doRegister(); });
+  $('#show-register').addEventListener('click', e => {
+    e.preventDefault();
+    $('#login-err').textContent = '注册通道暂未开放';
+  });
   $('#btn-undo').addEventListener('click', doUndo);
   $('#history').addEventListener('click', e => {
     const button = e.target.closest('[data-undo-id]');
@@ -3188,13 +3385,10 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#lb-school-btn').addEventListener('click', () => setLeaderboardMode('school'));
   $('#lb-classes-btn').addEventListener('click', () => setLeaderboardMode('classes'));
   if (voiceSupported()) {
-    $('#btn-voice').addEventListener('click', () => setVoiceOn(!voiceOn));
-    $('#projector-voice').addEventListener('click', () => setVoiceOn(!voiceOn));
-    // 默认开启时，第一次交互先解锁浏览器发声权限
-    document.addEventListener('pointerdown', primeVoiceOnce);
-    document.addEventListener('keydown', primeVoiceOnce);
-    // 部分浏览器首次取语音列表为空，等 voiceschanged 后再预热一次
-    if (!speechSynthesis.getVoices().length) speechSynthesis.onvoiceschanged = () => { pickVoice(); };
+    $('#btn-voice').addEventListener('click', toggleVoice);
+    $('#projector-voice').addEventListener('click', toggleVoice);
+    document.addEventListener('click', unlockVoiceOnInteraction, true);
+    document.addEventListener('keydown', unlockVoiceOnInteraction, true);
   } else {
     $('#btn-voice').classList.add('hidden');
     $('#projector-voice').classList.add('hidden');
@@ -3319,11 +3513,47 @@ document.addEventListener('DOMContentLoaded', () => {
   document.addEventListener('pointerdown', noteInteraction, true);
   document.addEventListener('keydown', noteInteraction, true);
   $('#board').addEventListener('pointerdown', onBoardPointerDown);
+  $('#board').addEventListener('click', e => {
+    const card = e.target.closest('.group-card');
+    if (!card || state.dragActive || e.target.closest('button:not(.group-students-open)')) return;
+    openGroupStudents(Number(card.dataset.gid));
+  });
+  const groupStudents = $('#group-students-modal');
+  $('#group-students-close').addEventListener('click', () => groupStudents.close());
+  groupStudents.addEventListener('click', e => {
+    if (e.target === groupStudents) {
+      const bounds = groupStudents.getBoundingClientRect();
+      if (e.clientX < bounds.left || e.clientX > bounds.right ||
+          e.clientY < bounds.top || e.clientY > bounds.bottom) groupStudents.close();
+    }
+  });
+  groupStudents.addEventListener('close', () => {
+    groupStudentsId = null;
+    const list = $('#group-students-list');
+    delete list.dataset.members;
+    list.replaceChildren();
+  });
+  $('#group-students-list').addEventListener('click', e => {
+    const button = e.target.closest('button');
+    if (!button) return;
+    const row = button.closest('[data-student-score-id]');
+    if (button.hasAttribute('data-student-history')) {
+      const body = row.querySelector('.student-score-records');
+      const expanded = !body.classList.toggle('hidden');
+      button.setAttribute('aria-expanded', String(expanded));
+      if (expanded) void loadStudentScoreHistory(body);
+      return;
+    }
+    if (button.hasAttribute('data-student-delta')) {
+      void addScore(groupStudentsId, Number(button.dataset.studentDelta), '', Number(row.dataset.studentScoreId));
+    }
+  });
   document.addEventListener('pointermove', onDocPointerMove);
   document.addEventListener('pointerup', onDocPointerUp);
   document.addEventListener('pointercancel', onDocPointerUp);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) reconcileIfStale(); });
   window.addEventListener('focus', reconcileIfStale);
+  window.addEventListener('online', reconcileIfStale);
   init();
 });
 
@@ -3350,7 +3580,7 @@ document.addEventListener('DOMContentLoaded', () => {
 (function lockPageBehindOverlays() {
   const sync = () => {
     const open = !!document.querySelector(
-      '.modal:not(.hidden), #projector:not(.hidden), .sidebar.open'
+      '.modal:not(.hidden), #group-students-modal[open], #projector:not(.hidden), .sidebar.open'
     );
     if (open === document.body.classList.contains('modal-open')) return;
     // 先量再锁：滚动条消失会让页面宽度跳一下，用右边距补回来
@@ -3359,9 +3589,10 @@ document.addEventListener('DOMContentLoaded', () => {
     document.body.style.paddingRight = open && gap > 0 ? gap + 'px' : '';
   };
   const watch = el => {
-    if (el) new MutationObserver(sync).observe(el, { attributes: true, attributeFilter: ['class'] });
+    if (el) new MutationObserver(sync).observe(el, { attributes: true, attributeFilter: ['class', 'open'] });
   };
   document.querySelectorAll('.modal').forEach(watch);
+  watch(document.getElementById('group-students-modal'));
   watch(document.getElementById('projector'));
   watch(document.querySelector('.sidebar'));
   window.addEventListener('resize', sync);

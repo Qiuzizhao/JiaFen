@@ -14,7 +14,7 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=20260915">
   <link rel="icon" href="/favicon.ico?v=20260915" sizes="any">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=20260915">
-  <link rel="stylesheet" href="/style.css?v=20261105a">
+  <link rel="stylesheet" href="/style.css?v=20261128h">
 </head>
 <body>
 
@@ -29,14 +29,7 @@
         <button id="login-btn" class="primary">进入</button>
         <p class="muted small">还没有账号？<a href="#" id="show-register">注册</a></p>
       </div>
-      <div id="register-form" class="hidden">
-        <p class="muted">注册新账号</p>
-        <input type="text" id="reg-name" placeholder="用户名" spellcheck="false" autocapitalize="off">
-        <input type="password" id="reg-pw" placeholder="密码（至少 4 位）" autocomplete="new-password">
-        <button id="register-btn" class="primary">注册并进入</button>
-        <p class="muted small"><a href="#" id="show-login">返回登录</a></p>
-      </div>
-      <p id="login-err" class="err"></p>
+      <p id="login-err" class="err" role="status"></p>
     </div>
   </div>
 
@@ -258,6 +251,17 @@
     <div class="modal-box site-settings-box">
       <div class="modal-head"><h3 id="site-settings-title">设置</h3><button id="site-settings-close" class="icon-btn" type="button" aria-label="关闭">✕</button></div>
       <form id="site-settings-form">
+        <section class="site-settings-section" aria-labelledby="score-link-settings-title">
+          <h4 id="score-link-settings-title">记分联动</h4>
+          <label class="site-settings-switch">
+            <span>学生记分同步到小组和班级</span>
+            <input id="student-score-updates-group" type="checkbox" role="switch">
+          </label>
+          <label class="site-settings-switch">
+            <span>全班记分同步到每位学生</span>
+            <input id="class-score-updates-students" type="checkbox" role="switch">
+          </label>
+        </section>
         <section class="site-settings-section" aria-labelledby="average-settings-title">
           <h4 id="average-settings-title">课均统计</h4>
           <div class="site-settings-range" role="group" aria-label="课均统计范围">
@@ -369,7 +373,7 @@
   <div id="reset-modal" class="modal hidden">
     <div class="modal-box">
       <h3>清零本班分数</h3>
-      <p>请输入你自己的登录密码，确认清零「<span id="reset-class-name"></span>」所有小组分数。此操作不可撤销。</p>
+      <p>请输入你自己的登录密码，确认清零「<span id="reset-class-name"></span>」的所有小组和个人积分。此操作不可撤销。</p>
       <input type="password" id="reset-pw" placeholder="登录密码" autocomplete="off">
       <p id="reset-err" class="err"></p>
       <div class="modal-actions">
@@ -378,6 +382,15 @@
       </div>
     </div>
   </div>
+
+  <dialog id="group-students-modal" class="group-students-dialog" aria-labelledby="group-students-title">
+    <header class="group-students-head">
+      <h3 id="group-students-title"></h3>
+      <p class="group-students-total"><span>小组分</span><strong id="group-students-score">0</strong></p>
+      <button id="group-students-close" class="icon-btn" type="button" aria-label="关闭" autofocus>✕</button>
+    </header>
+    <div id="group-students-list" class="group-students-list"></div>
+  </dialog>
 
   <!-- 班级名单 -->
   <div id="roster-modal" class="modal hidden">
@@ -456,7 +469,7 @@
     <div id="projector-board" class="projector-board"></div>
   </div>
 
-  <script src="/app.js?v=20261105a"></script>
+  <script src="/app.js?v=20261128h"></script>
   <script src="/lessons.js?v=20261102i"></script>
   <script src="/archives.js?v=20261010d"></script>
 </body>
