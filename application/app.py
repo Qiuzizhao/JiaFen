@@ -1562,6 +1562,9 @@ def monthly_statistics():
     end = f"{year + (number == 12):04d}-{number % 12 + 1:02d}-01 00:00:00"
     db = get_db()
     uid = current_user()["id"]
+    include_students = request.args.get("include_students") == "1"
+    if include_students:
+        db.execute("BEGIN")
     rows = db.execute(
         "SELECT g.id AS group_id,g.class_id,COALESCE(m.score,0) AS score "
         "FROM groups g JOIN classes c ON c.id=g.class_id "
@@ -1571,8 +1574,18 @@ def monthly_statistics():
         "ORDER BY g.class_id,g.sort_order,g.id",
         (uid, start, end, uid),
     ).fetchall()
-    return jsonify({"month": month, "current_month": current_month,
-                    "timezone": "Asia/Shanghai", "scores": [dict(row) for row in rows]})
+    result = {"month": month, "current_month": current_month,
+              "timezone": "Asia/Shanghai", "scores": [dict(row) for row in rows]}
+    if include_students:
+        student_rows = db.execute(
+            "SELECT s.id AS student_id,SUM(e.delta) AS score FROM students s "
+            "JOIN classes c ON c.id=s.class_id "
+            "JOIN student_score_entries e ON e.student_id=s.id AND e.class_id=c.id "
+            "WHERE c.owner_id=? AND e.created_at>=? AND e.created_at<? GROUP BY s.id",
+            (uid, start, end),
+        ).fetchall()
+        result["student_scores"] = [dict(row) for row in student_rows]
+    return jsonify(result)
 
 
 

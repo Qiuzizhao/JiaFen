@@ -88,6 +88,55 @@ test('三个范围切换、指定历史月、真实双页面SSE同步及北京�
       assert.equal(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       await controlsLayout();
     }
+
+    const createStudent = async (classId, name, groupId) => {
+      const response = await p.request.post(url + `/api/classes/${classId}/students`, { data: { name, group_id: groupId } });
+      assert.equal(response.status(), 200);
+      return (await response.json()).id;
+    };
+    const student = await createStudent(1, '学生甲', 1);
+    const peer = await createStudent(1, '学生乙', 1);
+    await createStudent(1, '未分组学生', null);
+    const other = await createStudent(2, '学生甲', 3);
+    const studentScore = async (id, group, delta) => {
+      const response = await p.request.post(url + '/api/score', { data: { student_id: id, group_id: group, delta } });
+      assert.equal(response.status(), 200);
+      return (await response.json()).transaction_id;
+    };
+    await studentScore(student, 1, 2);
+    await studentScore(peer, 1, 2);
+    const deduction = await studentScore(other, 3, -1);
+    await p.click('#lb-personal-btn');
+    await p.waitForFunction(() => document.querySelectorAll('#leaderboard .lb-score').length === 3 && document.querySelector('#leaderboard .lb-score').textContent === '+2分');
+    assert.equal(await p.locator('#lb-average-btn').isVisible(), false);
+    assert.equal(await p.locator('#lb-classes-btn').isVisible(), false);
+    assert.deepEqual(await p.locator('#leaderboard .rank').allTextContents(), ['🥇', '🥇', '🥉']);
+    assert.deepEqual(await scores(p), ['+2分', '+2分', '0分']);
+
+    await q.click('#lb-personal-btn');
+    await q.click('#lb-school-btn');
+    await q.waitForFunction(() => document.querySelectorAll('#leaderboard .lb-score').length === 4);
+    assert.deepEqual(await scores(q), ['0分', '0分', '0分', '0分']); // November is still selected.
+    await q.click('#lb-current-btn');
+    await q.waitForFunction(() => [...document.querySelectorAll('#leaderboard .lb-score')].some(e => e.textContent === '-1分'));
+    assert.deepEqual(await q.locator('#leaderboard .lb-name').allTextContents(), ['学生甲 · A班 · 第1组', '学生乙 · A班 · 第1组', '未分组学生 · A班 · 未分组', '学生甲 · B班 · 第3组']);
+    assert.deepEqual(await q.locator('#leaderboard .rank').allTextContents(), ['🥇', '🥇', '🥉', '4']);
+
+    const undo = await p.request.post(url + `/api/transactions/${deduction}/undo`);
+    assert.equal(undo.status(), 200);
+    await q.waitForFunction(() => ![...document.querySelectorAll('#leaderboard .lb-score')].some(e => e.textContent === '-1分'));
+    assert.deepEqual(await scores(q), ['+2分', '+2分', '0分', '0分']);
+    await q.setViewportSize({ width: 320, height: 844 });
+    assert.equal(await q.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await p.locator('.group-card[data-gid="1"] .group-students-open').click();
+    await p.getByRole('button', { name: '学生甲加1分', exact: true }).click();
+    const firstPersonalScore = () => document.querySelector('#leaderboard .lb-score')?.textContent === '+3分';
+    await p.waitForFunction(firstPersonalScore);
+    await q.waitForFunction(firstPersonalScore);
+    await p.keyboard.press('Escape');
+    await p.click('#lb-groups-btn');
+    assert.equal(await p.locator('#lb-classes-btn').getAttribute('aria-pressed'), 'true');
+    assert.equal(await p.locator('#lb-average-btn').isVisible(), true);
     assert.deepEqual(errors, []);
   } finally {
     if (browser) await browser.close();

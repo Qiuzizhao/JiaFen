@@ -1,5 +1,6 @@
 import importlib.util
 import json
+from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -71,6 +72,36 @@ class StudentScoresTests(unittest.TestCase):
         self.assertEqual(undo.status_code, 200)
         self.assertEqual(self.points(), ({self.first: 6, self.second: 2}, {self.student: -1, self.peer: 0}))
         self.assertEqual([row["delta"] for row in self.personal_history()], [-1])
+
+    def test_monthly_personal_totals_respect_beijing_months_settings_and_undo(self):
+        self.client.put("/api/settings", json={
+            "student_score_updates_group": False, "class_score_updates_students": True,
+        })
+        with patch.object(module, "beijing_now", return_value=datetime.fromisoformat("2026-11-30T23:59:59+08:00")):
+            self.score(4, student_id=self.student)
+        with patch.object(module, "beijing_now", return_value=datetime.fromisoformat("2026-12-01T00:00:00+08:00")):
+            deduction = self.score(-3, student_id=self.student)
+            self.client.post(f"/api/classes/{self.cid}/score", json={"delta": 2})
+            self.score(5)
+
+        def monthly(client, month):
+            response = client.get("/api/statistics/monthly", query_string={"month": month, "include_students": "1"})
+            self.assertEqual(response.status_code, 200)
+            return {row["student_id"]: row["score"] for row in response.json["student_scores"]}
+
+        self.assertNotIn("student_scores", self.client.get("/api/statistics/monthly").json)
+        self.assertEqual(monthly(self.client, "2026-11"), {self.student: 4})
+        self.assertEqual(monthly(self.client, "2026-12"), {self.student: -1, self.peer: 2})
+        self.assertEqual(self.client.post(f'/api/transactions/{deduction["transaction_id"]}/undo').status_code, 200)
+        self.assertEqual(monthly(self.client, "2026-12"), {self.student: 2, self.peer: 2})
+        with module.app.app_context():
+            db = module.get_db()
+            other_id = db.execute("INSERT INTO users(username, password_hash) VALUES ('other', 'unused')").lastrowid
+            db.commit()
+        other = module.app.test_client()
+        with other.session_transaction() as session:
+            session["uid"] = other_id
+        self.assertEqual(monthly(other, "2026-11"), {})
 
     def test_score_stays_attributed_to_original_group_after_moving_student(self):
         first = self.score(4, student_id=self.student)

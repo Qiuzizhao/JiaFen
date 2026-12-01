@@ -20,7 +20,9 @@ const state = {
   history: [],
   dragActive: false,
   pendingRefresh: false,
+  leaderboardSubject: 'groups',
   leaderboardMode: 'class',
+  personalLeaderboardMode: 'class',
   leaderboardMetric: 'total',
   leaderboardPeriod: 'current',
   leaderboardMonth: '',
@@ -594,6 +596,8 @@ function showLogin() {
   $('#site-settings-modal').classList.add('hidden');
   averageRequest++;
   averageLeaderboard = null;
+  monthlyRequest++;
+  monthlyLeaderboard = null;
   startupCheckingEnabled = false;
   clearStartupSnapshot();
   sessionVerified = false;
@@ -792,6 +796,12 @@ let monthlyRequest = 0;
 let monthlyRefreshTimer = null;
 let averageLeaderboard = null;
 let averageRequest = 0;
+function isPersonalLeaderboard() {
+  return state.leaderboardSubject === 'personal';
+}
+function refreshPersonalLeaderboardView() {
+  if (isPersonalLeaderboard()) renderLeaderboard();
+}
 function writeLeaderboard(el, html) {
   // Keep unchanged rows alive during polling, SSE updates and scope renders.
   if (el._leaderboardHTML !== html) { el.innerHTML = html; el._leaderboardHTML = html; }
@@ -799,10 +809,10 @@ function writeLeaderboard(el, html) {
   el.classList.remove('lb-loading');
   el.setAttribute('aria-busy', 'false');
 }
-function loadingLeaderboard(el, message) {
+function loadingLeaderboard(el, message, preserveRows = true) {
   // On a cold metric/month switch, retain the row layout but hide old numeric results.
   // Never retain names from a different account or an unverified startup snapshot.
-  if (!sessionVerified || el._leaderboardOwner !== state.user?.id || !el.querySelector('.lb-item')) {
+  if (!preserveRows || !sessionVerified || el._leaderboardOwner !== state.user?.id || !el.querySelector('.lb-item')) {
     writeLeaderboard(el, '<div class="empty">' + esc(message) + '</div>');
   }
   el.classList.add('lb-loading');
@@ -900,24 +910,28 @@ function scheduleMonthlyLeaderboardRefresh() {
   monthlyRequest++;
   averageRequest++;
   // Retain a matching snapshot while refreshing; invalidate only in-flight requests.
-  if (state.leaderboardMetric === 'average') $('#leaderboard').setAttribute('aria-busy', 'true');
+  if (!isPersonalLeaderboard() && state.leaderboardMetric === 'average') $('#leaderboard').setAttribute('aria-busy', 'true');
   clearTimeout(monthlyRefreshTimer);
   monthlyRefreshTimer = setTimeout(refreshMonthlyLeaderboard, 80);
 }
 async function refreshMonthlyLeaderboard() {
   if (!sessionVerified || !state.authed) return;
-  if (state.leaderboardMetric === 'average') return refreshAverageLeaderboard();
+  const personal = isPersonalLeaderboard();
+  if (!personal && state.leaderboardMetric === 'average') return refreshAverageLeaderboard();
   if (state.leaderboardPeriod === 'history') return;
   const month = selectedLeaderboardMonth();
   const userId = state.user?.id;
   const version = ++monthlyRequest;
   try {
-    const data = await api('/api/statistics/monthly?month=' + encodeURIComponent(month));
+    const query = new URLSearchParams({ month });
+    if (personal) query.set('include_students', '1');
+    const data = await api('/api/statistics/monthly?' + query);
+    if (personal && !Array.isArray(data.student_scores)) throw new Error('暂时无法读取个人月度积分');
     if (version !== monthlyRequest || state.user?.id !== userId || !sessionVerified) return;
     monthlyLeaderboard = { ...data, userId };
     renderLeaderboard();
   } catch (e) {
-    if (version !== monthlyRequest) return;
+    if (version !== monthlyRequest || state.user?.id !== userId || !sessionVerified) return;
     monthlyLeaderboard = { month, userId, error: e.message };
     renderLeaderboard();
   }
@@ -933,35 +947,91 @@ function monthlyScore(group) {
   return monthlyLeaderboard?.scores?.find(row => row.group_id === group.id)?.score || 0;
 }
 
+function rankItemHTML(item, rank) {
+  return `
+    <div class="lb-item ${rank <= 3 ? 'rank' + rank : ''}" style="--c:${esc(item.color)}">
+      <span class="rank" aria-label="第 ${rank} 名">${RANK_MEDALS[rank - 1] || rank}</span>
+      <span class="dot"></span>
+      <span class="lb-name" title="${esc(item.tag)}">${esc(item.tag)}</span>
+      <span class="lb-score">${item.score > 0 ? '+' : ''}${item.score}<small>分</small></span>
+    </div>`;
+}
+
+function renderPersonalLeaderboard(el, cumulative) {
+  const school = state.personalLeaderboardMode === 'school';
+  const monthlyScores = new Map((monthlyLeaderboard?.student_scores || []).map(row => [row.student_id, row.score]));
+  const classes = school ? state.classes : [getCurrentClass()].filter(Boolean);
+  const items = classes.flatMap(cls => rosterStudents(cls).map(student => {
+    const group = groupOf(cls, student.group_id);
+    const groupName = group?.name || '未分组';
+    return {
+      tag: [student.name, ...(school ? [cls.name] : []), groupName].join(' · '),
+      color: group?.color || '#64748b',
+      score: (cumulative ? student.score : monthlyScores.get(student.id)) ?? 0,
+    };
+  }));
+  if (!items.length) { writeLeaderboard(el, '<div class="empty">暂无学生</div>'); return; }
+  items.sort((a, b) => b.score - a.score);
+  let rank = 0;
+  writeLeaderboard(el, items.map((item, index) => {
+    if (item.score !== items[index - 1]?.score) rank = index + 1;
+    return rankItemHTML(item, rank);
+  }).join(''));
+}
+
 function renderLeaderboard() {
   const el = $('#leaderboard');
-  const medals = ['🥇', '🥈', '🥉'];
+  const personal = isPersonalLeaderboard();
   const cumulative = state.leaderboardPeriod === 'history';
   const month = selectedLeaderboardMonth();
+  $('#pane-leaderboard').classList.toggle('lb-personal', personal);
+  $('#lb-metric-controls').classList.toggle('hidden', personal);
+  $('#lb-classes-btn').classList.toggle('hidden', personal);
+  if (personal) el.tabIndex = 0;
+  else el.removeAttribute('tabindex');
+  const mode = personal ? state.personalLeaderboardMode : state.leaderboardMode;
+  for (const [selector, active] of [
+    ['#lb-groups-btn', !personal], ['#lb-personal-btn', personal],
+    ['#lb-class-btn', mode === 'class'], ['#lb-school-btn', mode === 'school'], ['#lb-classes-btn', mode === 'classes'],
+  ]) {
+    const button = $(selector);
+    button.classList.toggle('on', active);
+    button.setAttribute('aria-pressed', String(active));
+  }
   $('#lb-current-btn').classList.toggle('on', state.leaderboardPeriod === 'current');
   $('#lb-current-btn').setAttribute('aria-pressed', String(state.leaderboardPeriod === 'current'));
   $('#lb-history-btn').setAttribute('aria-pressed', String(cumulative));
   $('#lb-history-btn').classList.toggle('on', cumulative);
   $('#lb-month').disabled = cumulative;
   if (!cumulative || !$('#lb-month').value) $('#lb-month').value = month;
-  $('#lb-basis-hint').textContent = cumulative ? '' : '小组卡片显示累计分';
-  $('#lb-period-label').textContent = cumulative ? '累计积分' : `${month.slice(0, 4)}年${Number(month.slice(5))}月 · 净积分`;
+  $('#lb-basis-hint').textContent = cumulative || personal ? '' : '小组卡片显示累计分';
+  const monthLabel = `${month.slice(0, 4)}年${Number(month.slice(5))}月`;
+  $('#lb-period-label').textContent = cumulative ? (personal ? '个人累计积分' : '累计积分') : `${monthLabel} · ${personal ? '个人净积分' : '净积分'}`;
   const averageMetric = state.leaderboardMetric === 'average';
   $('#lb-total-btn').classList.toggle('on', !averageMetric);
   $('#lb-average-btn').classList.toggle('on', averageMetric);
   $('#lb-total-btn').setAttribute('aria-pressed', String(!averageMetric));
   $('#lb-average-btn').setAttribute('aria-pressed', String(averageMetric));
-  if (averageMetric) {
-    $('#lb-period-label').textContent = (cumulative ? '历史' : `${month.slice(0, 4)}年${Number(month.slice(5))}月`) + ' · 课均积分';
+  if (!personal && averageMetric) {
+    $('#lb-period-label').textContent = (cumulative ? '历史' : monthLabel) + ' · 课均积分';
     $('#lb-basis-hint').textContent = '小组卡片显示累计分';
     renderAverageLeaderboard(el);
     return;
   }
-  if (!cumulative && (!sessionVerified || monthlyLeaderboard?.month !== month || monthlyLeaderboard?.userId !== state.user?.id || monthlyLeaderboard.error)) {
-    if (monthlyLeaderboard?.month === month && monthlyLeaderboard?.userId === state.user?.id && monthlyLeaderboard.error) writeLeaderboard(el, '<div class="empty">' + esc(monthlyLeaderboard.error + '，稍后自动重试') + '</div>');
-    else loadingLeaderboard(el, '正在同步月度积分…');
+  if (personal && !dataReady) {
+    loadingLeaderboard(el, '正在同步学生名单…', false);
     return;
   }
+  if (!cumulative) {
+    const snapshot = monthlyLeaderboard;
+    const matches = sessionVerified && snapshot?.month === month && snapshot?.userId === state.user?.id;
+    if (!matches || snapshot.error || (personal && !Array.isArray(snapshot.student_scores))) {
+      if (matches && snapshot.error) writeLeaderboard(el, '<div class="empty">' + esc(snapshot.error + '，稍后自动重试') + '</div>');
+      else loadingLeaderboard(el, personal ? '正在同步个人月度积分…' : '正在同步月度积分…', !personal);
+      return;
+    }
+  }
+  if (personal) { renderPersonalLeaderboard(el, cumulative); return; }
   let items = [];
   let empty = '暂无小组';
   if (state.leaderboardMode === 'school') {
@@ -981,20 +1051,23 @@ function renderLeaderboard() {
   }
   if (!items.length) { writeLeaderboard(el, `<div class="empty">${empty}</div>`); return; }
   items.sort((a, b) => b.score - a.score);
-  writeLeaderboard(el, items.map((g, i) => `
-    <div class="lb-item ${i < 3 ? 'rank' + (i + 1) : ''}" style="--c:${esc(g.color)}">
-      <span class="rank">${medals[i] || (i + 1)}</span>
-      <span class="dot"></span>
-      <span class="lb-name" title="${esc(g.tag)}">${esc(g.tag)}</span>
-      <span class="lb-score">${g.score > 0 ? '+' : ''}${g.score}<small>分</small></span>
-    </div>`).join(''));
+  writeLeaderboard(el, items.map((item, index) => rankItemHTML(item, index + 1)).join(''));
+}
+
+function setLeaderboardSubject(subject) {
+  if (state.leaderboardSubject === subject) return;
+  state.leaderboardSubject = subject;
+  const el = $('#leaderboard');
+  el.scrollTop = 0;
+  writeLeaderboard(el, '');
+  renderLeaderboard();
+  scheduleMonthlyLeaderboardRefresh();
 }
 
 function setLeaderboardMode(mode) {
-  state.leaderboardMode = mode;
-  $('#lb-class-btn').classList.toggle('on', mode === 'class');
-  $('#lb-school-btn').classList.toggle('on', mode === 'school');
-  $('#lb-classes-btn').classList.toggle('on', mode === 'classes');
+  if (isPersonalLeaderboard()) state.personalLeaderboardMode = mode;
+  else state.leaderboardMode = mode;
+  $('#leaderboard').scrollTop = 0;
   renderLeaderboard();
 }
 
@@ -1643,12 +1716,15 @@ function startSseWatchdog() {
 // 只同步一个班的名单（别的设备加/改/删/排序时用），不重建记分板和历史
 async function syncClassRoster(cid) {
   if (!cid) { refresh(); return; }
+  const userId = state.user?.id;
   try {
     const list = await api(`/api/classes/${cid}/students`);
+    if (!sessionVerified || state.user?.id !== userId) return;
     const cls = state.classes.find(c => c.id === cid);
     if (cls) cls.students = list;
     renderSidebar();
     renderGroupStudents();
+    refreshPersonalLeaderboardView();
     if (state.rosterOpen && state.currentClassId === cid
         && rosterSig(getCurrentClass()) !== state.rosterSig) renderRoster();
   } catch (e) { refresh(); }
@@ -2039,6 +2115,7 @@ function setPersonalScore(id, score) {
   const student = findStudent(id)?.stu;
   if (student && typeof score === 'number') student.score = score;
   renderGroupStudentPoints();
+  refreshPersonalLeaderboardView();
   refreshOpenStudentHistories(id);
 }
 
@@ -2049,6 +2126,7 @@ function setClassStudentScores(classId, scores) {
   for (const student of rosterStudents(cls)) {
     if (byId.has(student.id)) student.score = byId.get(student.id);
   }
+  refreshPersonalLeaderboardView();
   if (getCurrentClass()?.id === classId) {
     renderGroupStudentPoints();
     refreshOpenStudentHistories();
@@ -2246,6 +2324,7 @@ function renderRosterNav(cls) {
 function refreshRosterCounts() {
   const cls = getCurrentClass();
   if (!cls) return;
+  refreshPersonalLeaderboardView();
   const all = rosterStudents(cls);
   const un = studentsOfGroup(cls, '').length;
   const sub = $('#roster-sub');
@@ -2778,6 +2857,7 @@ async function rosterRename(sid) {
   try {
     await api('/api/students/' + sid, { method: 'PATCH', body: { name, client: CLIENT_ID } });
     found.stu.name = name;
+    refreshPersonalLeaderboardView();
     const nm = row.querySelector('.stu-name'); if (nm) nm.textContent = name;
     const av = row.querySelector('.stu-av'); if (av) av.textContent = stuInitial(name);
     state.rosterSig = rosterSig(found.cls);
@@ -3372,6 +3452,8 @@ document.addEventListener('DOMContentLoaded', () => {
     if (row) void undoHistoryRecord(row.id, historyUndoDescription(row), !!row.batch_id);
   });
   $('#lb-current-btn').addEventListener('click', () => setLeaderboardPeriod('current'));
+  $('#lb-groups-btn').addEventListener('click', () => setLeaderboardSubject('groups'));
+  $('#lb-personal-btn').addEventListener('click', () => setLeaderboardSubject('personal'));
   $('#lb-history-btn').addEventListener('click', () => setLeaderboardPeriod('history'));
   $('#lb-total-btn').addEventListener('click', () => setLeaderboardMetric('total'));
   $('#lb-average-btn').addEventListener('click', () => setLeaderboardMetric('average'));
@@ -3601,7 +3683,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
 // A selected historical month stays fixed; “当月” follows Beijing month boundaries.
 setInterval(() => {
-  if (!document.hidden && state.authed && sessionVerified && (state.leaderboardPeriod !== 'history' || state.leaderboardMetric === 'average')) {
+  if (!document.hidden && state.authed && sessionVerified &&
+      (state.leaderboardPeriod !== 'history' || (!isPersonalLeaderboard() && state.leaderboardMetric === 'average'))) {
     renderLeaderboard();
     scheduleMonthlyLeaderboardRefresh();
   }

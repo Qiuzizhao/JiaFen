@@ -14,7 +14,7 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=20260915">
   <link rel="icon" href="/favicon.ico?v=20260915" sizes="any">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=20260915">
-  <link rel="stylesheet" href="/style.css?v=20261128h">
+  <link rel="stylesheet" href="/style.css?v=20261201b">
 </head>
 <body>
 
@@ -115,17 +115,21 @@
 
       <!-- 右侧：排行 + 记录 -->
       <aside class="right">
-        <div class="panel">
+        <div class="panel" id="pane-leaderboard">
           <div class="panel-head leaderboard-heading">
             <span>排行榜</span>
             <div class="lb-month-control"><input id="lb-month" type="month" aria-label="选择排行榜月份" min="1900-01" max="9998-12"></div>
+          </div>
+          <div class="lb-toggle lb-scope-controls" role="group" aria-label="排行榜对象">
+            <button id="lb-groups-btn" class="on" type="button" aria-pressed="true">小组榜</button>
+            <button id="lb-personal-btn" type="button" aria-pressed="false">个人榜</button>
           </div>
           <div class="lb-period-controls">
             <div class="lb-toggle" aria-label="排行榜时间">
               <button id="lb-current-btn" class="on" type="button">当月</button>
               <button id="lb-history-btn" type="button">历史</button>
             </div>
-            <div class="lb-toggle" aria-label="排行榜指标"><button id="lb-total-btn" class="on" type="button" aria-pressed="true">总分</button><button id="lb-average-btn" type="button" aria-pressed="false">课均</button></div>
+            <div class="lb-toggle" id="lb-metric-controls" aria-label="排行榜指标"><button id="lb-total-btn" class="on" type="button" aria-pressed="true">总分</button><button id="lb-average-btn" type="button" aria-pressed="false">课均</button></div>
           </div>
           <div class="lb-toggle lb-scope-controls" id="lb-toggle" aria-label="排行榜范围">
             <button id="lb-class-btn" class="on">全班</button>
@@ -133,7 +137,7 @@
             <button id="lb-classes-btn">班级</button>
           </div>
           <div class="lb-period-caption"><div id="lb-period-label" class="lb-period-label" aria-live="polite"></div><small id="lb-basis-hint"></small></div>
-          <div id="leaderboard" class="leaderboard"></div>
+          <div id="leaderboard" class="leaderboard" role="region" aria-label="排行榜结果"></div>
         </div>
         <div class="panel history-panel">
           <div class="panel-head">
@@ -469,7 +473,7 @@
     <div id="projector-board" class="projector-board"></div>
   </div>
 
-  <script src="/app.js?v=20261128h"></script>
+  <script src="/app.js?v=20261201b"></script>
   <script src="/lessons.js?v=20261102i"></script>
   <script src="/archives.js?v=20261010d"></script>
 </body>
