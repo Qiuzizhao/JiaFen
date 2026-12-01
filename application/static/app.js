@@ -388,9 +388,32 @@ function closeRewardConfirm(restoreFocus = true) {
   }
 }
 
+function openConductWorkspace() {
+  closeBackupMenu();
+  if (state.rewardOpen) void toggleRewardsPage();
+  $('#app').classList.add('conduct-mode');
+  $('#layout').classList.add('hidden');
+  $('#conduct-page').classList.remove('hidden');
+  $('#btn-conduct').setAttribute('aria-pressed', 'true');
+  window.scrollTo(0, 0);
+  return true;
+}
+
+function closeConductWorkspace() {
+  if ($('#conduct-page').classList.contains('hidden')) return;
+  for (const id of ['conduct-assignment-panel', 'conduct-template-panel', 'conduct-detail']) {
+    document.getElementById(id).close();
+  }
+  $('#conduct-page').classList.add('hidden');
+  $('#app').classList.remove('conduct-mode');
+  $('#layout').classList.toggle('hidden', state.rewardOpen);
+  $('#btn-conduct').setAttribute('aria-pressed', 'false');
+}
+
 async function toggleRewardsPage() {
   closeBackupMenu();
   const opening = !state.rewardOpen;
+  if (opening) closeConductWorkspace();
   if (opening) state.rewardReturnY = window.scrollY;
   else {
     closeRewardLocks(false);
@@ -583,7 +606,7 @@ async function api(path, opts = {}) {
   } finally {
     if (timeout !== null) clearTimeout(timeout);
     if (mutating) { pendingOps--; renderSyncStatus(); }
-    if (mutating && succeeded) {
+    if (mutating && succeeded && !path.startsWith('/api/conduct/')) {
       scheduleStartupSnapshot();
       document.dispatchEvent(new Event('jiafen:lessons'));
       scheduleMonthlyLeaderboardRefresh();
@@ -610,6 +633,8 @@ function showLogin() {
   state.authed = false;
   state.user = null;
   document.dispatchEvent(new Event('jiafen:lesson-session-ended'));
+  document.dispatchEvent(new Event('jiafen:conduct-session-ended'));
+  closeConductWorkspace();
   $('#group-create-modal').classList.add('hidden');
   $('#group-students-modal')?.close();
   $('#app').classList.add('hidden');
@@ -1858,6 +1883,7 @@ async function init() {
 
 // ---------------- 投屏 ----------------
 function openProjector() {
+  closeConductWorkspace();
   renderProjector();
   $('#projector').classList.remove('hidden');
   setThemeColor(true);

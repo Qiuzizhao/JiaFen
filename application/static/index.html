@@ -15,6 +15,7 @@
   <link rel="icon" href="/favicon.ico?v=20260915" sizes="any">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=20260915">
   <link rel="stylesheet" href="/style.css?v=20261201b">
+  <link rel="stylesheet" href="/conduct.css?v=20261201i">
 </head>
 <body>
 
@@ -39,6 +40,7 @@
       <div class="brand">课堂小组积分 <span id="sync-status" class="sync-status offline" title="正在后台连接并核对数据">未同步</span></div>
       <div class="actions">
         <button id="btn-rewards" class="ghost" aria-pressed="false">奖励</button>
+        <button id="btn-conduct" class="ghost" type="button" aria-pressed="false" aria-controls="conduct-page">惩罚记录</button>
         <button id="btn-lessons" class="ghost" type="button">课堂</button>
         <button id="btn-archives" class="ghost" type="button" aria-haspopup="dialog" aria-controls="archives-modal">归档</button>
         <button id="btn-settings" class="ghost" type="button" aria-haspopup="dialog" aria-controls="site-settings-modal">设置</button>
@@ -71,6 +73,122 @@
       </div>
       <nav id="reward-class-nav" class="reward-class-nav" aria-label="选择班级"></nav>
       <div id="reward-content" class="reward-content"></div>
+    </section>
+
+    <section id="conduct-page" class="workspace-page hidden" aria-labelledby="conduct-title">
+      <div class="conduct-header">
+        <h2 id="conduct-title">惩罚记录</h2>
+        <button id="conduct-template-open" class="ghost" type="button">管理模板</button>
+      </div>
+      <nav id="conduct-classes" aria-label="选择班级"></nav>
+      <p id="conduct-message" class="conduct-message" role="status"></p>
+      <div class="conduct-layout">
+        <section class="workspace-card conduct-card" aria-labelledby="conduct-roster-title">
+          <div class="conduct-header conduct-roster-head">
+            <h3 id="conduct-roster-title">学生名单</h3>
+            <div class="conduct-actions">
+              <button id="conduct-batch" class="ghost" type="button" aria-pressed="false" disabled>批量</button>
+              <button id="conduct-class-action" class="ghost" type="button" disabled>班级惩罚</button>
+            </div>
+          </div>
+          <input id="conduct-search" type="search" aria-label="搜索学生" placeholder="搜索姓名、拼音或首字母" autocomplete="off" disabled>
+          <div id="conduct-student-list" class="conduct-students"></div>
+          <div id="conduct-batch-actions" class="conduct-actions hidden">
+            <button id="conduct-save-batch" type="button" class="primary" disabled>选择学生</button>
+          </div>
+        </section>
+        <aside class="workspace-card conduct-card" aria-labelledby="conduct-recent-title">
+          <div class="conduct-header">
+            <h3 id="conduct-recent-title">本班记录</h3>
+            <select id="conduct-status-filter" aria-label="筛选执行状态"></select>
+          </div>
+          <div id="conduct-record-list"></div>
+          <button id="conduct-more" class="ghost hidden" type="button">加载更多</button>
+        </aside>
+      </div>
+
+      <dialog id="conduct-assignment-panel" aria-labelledby="conduct-assignment-title">
+        <div class="modal-head">
+          <h3 id="conduct-assignment-title">新增惩罚</h3>
+          <button id="conduct-assignment-close" class="icon-btn" type="button" aria-label="关闭惩罚录入">✕</button>
+        </div>
+        <p id="conduct-assignment-target" class="muted"></p>
+        <form id="conduct-assign" class="conduct-form">
+          <fieldset class="conduct-choice-group">
+            <legend>惩罚措施</legend>
+            <div class="conduct-choices" data-conduct-choices="content"></div>
+            <p id="conduct-content-preview" class="muted hidden"></p>
+            <div class="conduct-form" data-conduct-custom="content">
+              <textarea name="content" aria-label="自定义措施" placeholder="输入惩罚措施" maxlength="500" rows="2"></textarea>
+              <label class="conduct-check"><input type="checkbox" name="save_content_template">存为模板</label>
+            </div>
+          </fieldset>
+          <fieldset class="conduct-choice-group">
+            <legend>原因</legend>
+            <div class="conduct-choices" data-conduct-choices="reason"></div>
+            <div class="conduct-form" data-conduct-custom="reason">
+              <textarea name="reason" aria-label="自定义原因" placeholder="输入原因" maxlength="80" rows="2"></textarea>
+              <label class="conduct-check"><input type="checkbox" name="save_reason_template">存为模板</label>
+            </div>
+          </fieldset>
+          <p id="conduct-assignment-message" class="conduct-message" role="status"></p>
+          <div class="conduct-form-footer">
+            <button id="conduct-assignment-cancel" type="button" class="ghost">取消</button>
+            <button id="conduct-submit" type="submit" class="primary" disabled>保存记录</button>
+          </div>
+        </form>
+      </dialog>
+
+      <dialog id="conduct-template-panel" aria-labelledby="conduct-template-title">
+        <div class="modal-head">
+          <h3 id="conduct-template-title">管理模板</h3>
+          <button id="conduct-template-close" class="icon-btn" type="button" aria-label="关闭模板管理">✕</button>
+        </div>
+        <p id="conduct-template-message" class="conduct-message" role="status"></p>
+        <div class="conduct-nav" role="group" aria-label="模板类别">
+          <button type="button" class="nav-tab on" data-conduct-library="measures" aria-pressed="true">惩罚模板</button>
+          <button type="button" class="nav-tab" data-conduct-library="reasons" aria-pressed="false">原因模板</button>
+        </div>
+        <form id="conduct-template-form" class="conduct-form">
+          <div class="conduct-grid">
+            <label>模板名称<input name="name" maxlength="80" required></label>
+            <label>显示顺序<input type="number" name="sort_order" value="0" min="0" max="999999" required></label>
+          </div>
+          <label id="conduct-template-content">具体措施（可选）<textarea name="content" rows="2" maxlength="500"></textarea></label>
+          <div class="conduct-actions">
+            <label class="conduct-check"><input type="checkbox" name="enabled" checked>启用</label>
+            <button type="submit" class="primary">新增模板</button>
+            <button id="conduct-template-cancel" type="button" class="ghost hidden">取消编辑</button>
+          </div>
+        </form>
+        <div id="conduct-template-list"></div>
+      </dialog>
+
+      <dialog id="conduct-detail" aria-labelledby="conduct-detail-title">
+        <div class="modal-head">
+          <h3 id="conduct-detail-title">记录详情</h3>
+          <button id="conduct-detail-close" class="icon-btn" type="button" aria-label="关闭详情">✕</button>
+        </div>
+        <p id="conduct-detail-message" class="err" role="alert"></p>
+        <dl id="conduct-detail-meta" class="conduct-detail-meta"></dl>
+        <div id="conduct-execution" class="conduct-actions">
+          <button id="conduct-toggle-execution" type="button" class="primary">标为已执行</button>
+          <button id="conduct-revoke" class="ghost" type="button">撤销记录</button>
+        </div>
+        <details class="conduct-disclosure" id="conduct-edit-panel">
+          <summary>编辑记录</summary>
+          <form id="conduct-edit" class="conduct-form">
+            <label>惩罚措施<textarea name="content" rows="2" maxlength="500" required></textarea></label>
+            <label>原因<textarea name="reason" rows="2" maxlength="80" required></textarea></label>
+            <label>补充说明<textarea name="notes" rows="2" maxlength="1000"></textarea></label>
+            <div class="conduct-actions"><button type="submit" class="ghost">保存修改</button></div>
+          </form>
+        </details>
+        <details class="conduct-disclosure">
+          <summary>操作历史</summary>
+          <ol id="conduct-audit" class="conduct-audit"></ol>
+        </details>
+      </dialog>
     </section>
 
     <div id="layout" class="layout">
@@ -473,8 +591,9 @@
     <div id="projector-board" class="projector-board"></div>
   </div>
 
-  <script src="/app.js?v=20261201b"></script>
+  <script src="/app.js?v=20261201-conduct"></script>
   <script src="/lessons.js?v=20261102i"></script>
   <script src="/archives.js?v=20261010d"></script>
+  <script src="/conduct.js?v=20261201j"></script>
 </body>
 </html>

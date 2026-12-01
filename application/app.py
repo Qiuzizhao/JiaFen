@@ -20,6 +20,7 @@ if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 from lessons import init_lessons, assign_new_scores, touch_lesson_records, register_lesson_routes
 from averages import register_average_routes
+from conduct import init_conduct, register_conduct_routes
 from app_settings import init_app_settings, account_settings, validate_settings, save_account_settings, register_settings_routes
 from monthly_rewards import init_monthly_rewards, monthly_settings, record_monthly_rewards, register_monthly_reward_routes, valid_month, valid_months
 DB_DIR = os.path.join(BASE_DIR, "data")
@@ -417,6 +418,7 @@ def init_db():
     init_monthly_rewards(conn)
     init_app_settings(conn)
     init_lessons(conn)
+    init_conduct(conn)
     conn.commit()
     conn.close()
 
@@ -1907,6 +1909,7 @@ register_lesson_routes(app, get_db, current_user, login_required, own_class, bro
 register_average_routes(app, get_db, current_user, login_required, lambda: beijing_now())
 register_monthly_reward_routes(app, get_db, current_user, login_required, lambda: beijing_now(), broadcast)
 register_settings_routes(app, get_db, current_user, login_required, broadcast)
+register_conduct_routes(app, get_db, current_user, login_required, lambda: beijing_now())
 
 if __name__ == "__main__":
     init_db()
