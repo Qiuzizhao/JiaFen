@@ -5,6 +5,11 @@
   const templatePanel = $('#conduct-template-panel');
   const assignmentPanel = $('#conduct-assignment-panel');
   const classList = $('#conduct-classes');
+  const mobileNav = $('#conduct-mobile-nav');
+  const mobileLayout = page.querySelector('.conduct-layout');
+  const narrowScreen = window.matchMedia('(max-width: 720px)');
+  const topbar = $('#app > .topbar');
+  const visualViewport = window.visualViewport;
   const studentList = $('#conduct-student-list');
   const search = $('#conduct-search');
   const statusFilter = $('#conduct-status-filter');
@@ -134,10 +139,45 @@
     renderRoster();
   }
 
+  function updateMobileTopbarOffset() {
+    const sticky = getComputedStyle(topbar).position === 'sticky';
+    page.style.setProperty('--conduct-topbar-height', `${sticky ? topbar.offsetHeight : 0}px`);
+  }
+
+  function setMobileView(view) {
+    mobileLayout.dataset.mobileView = view;
+    for (const button of mobileNav.querySelectorAll('button')) {
+      button.setAttribute('aria-pressed', String(button.dataset.conductMobileView === view));
+    }
+  }
+
+  function revealSelectedClass() {
+    if (!narrowScreen.matches) return;
+    const selected = classList.querySelector('[aria-pressed="true"]');
+    if (!selected) return;
+    const rail = classList.getBoundingClientRect();
+    const chip = selected.getBoundingClientRect();
+    if (chip.left < rail.left) classList.scrollLeft += chip.left - rail.left;
+    else if (chip.right > rail.right) classList.scrollLeft += chip.right - rail.right;
+  }
+
+  function fitMobileAssignment() {
+    const style = assignmentPanel.style;
+    if (!assignmentPanel.open || !narrowScreen.matches || !visualViewport) {
+      style.removeProperty('--conduct-visible-height');
+      style.removeProperty('--conduct-viewport-bottom');
+      return;
+    }
+    const bottom = document.documentElement.clientHeight - visualViewport.height - visualViewport.offsetTop;
+    style.setProperty('--conduct-visible-height', `${Math.floor(visualViewport.height)}px`);
+    style.setProperty('--conduct-viewport-bottom', `${Math.max(0, Math.floor(bottom))}px`);
+  }
+
   function renderClasses() {
     classList.innerHTML = classes.map(cls => `
       <button type="button" class="ghost" data-class-id="${cls.id}" aria-pressed="${cls.id === selectedClass?.id}">${esc(cls.name)}</button>
     `).join('');
+    revealSelectedClass();
   }
 
   function selectClass(cls) {
@@ -196,6 +236,7 @@
     $('#conduct-submit').textContent = students.length > 1 ? `保存 ${students.length} 条记录` : '保存记录';
     updateAssignmentTemplates(changedScope);
     assignmentPanel.showModal();
+    fitMobileAssignment();
     const choices = assign.querySelector('[data-conduct-choices="content"]');
     (choices.querySelector(':checked') || choices.querySelector('input'))?.focus({ preventScroll: true });
     message('');
@@ -616,8 +657,26 @@
     const item = event.target.closest('[data-class-id]');
     if (!item || Number(item.dataset.classId) === selectedClass?.id) return;
     selectClass(classes.find(cls => cls.id === Number(item.dataset.classId)));
-    classList.querySelector('[aria-pressed="true"]')?.focus();
+    classList.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
   });
+  mobileNav.addEventListener('click', event => {
+    const button = event.target.closest('[data-conduct-mobile-view]');
+    if (!button || button.getAttribute('aria-pressed') === 'true') return;
+    setMobileView(button.dataset.conductMobileView);
+    const top = parseFloat(getComputedStyle(mobileNav).top);
+    const panelTop = mobileLayout.getBoundingClientRect().top;
+    const visibleTop = top + mobileNav.offsetHeight + 10;
+    if (panelTop < visibleTop) window.scrollBy(0, panelTop - visibleTop);
+  });
+  new ResizeObserver(updateMobileTopbarOffset).observe(topbar);
+  narrowScreen.addEventListener('change', () => {
+    updateMobileTopbarOffset();
+    revealSelectedClass();
+    fitMobileAssignment();
+  });
+  visualViewport?.addEventListener('resize', fitMobileAssignment);
+  visualViewport?.addEventListener('scroll', fitMobileAssignment);
+  assignmentPanel.addEventListener('close', fitMobileAssignment);
   search.addEventListener('input', renderRoster);
   search.addEventListener('keydown', event => {
     if (event.key !== 'Enter' || event.isComposing || batch) return;
@@ -748,6 +807,7 @@
     $('#conduct-assignment-close').disabled = false;
     $('#conduct-assignment-cancel').disabled = false;
     setBatch(false);
+    setMobileView('students');
     page.querySelectorAll('details').forEach(section => { section.open = false; });
     showTemplateLibrary('student');
     updateAssignmentTemplates();

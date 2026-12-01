@@ -45,7 +45,17 @@ test('选班、姓名和拼音搜索、学生及全班惩罚、记录隔离', as
     await post(`/api/classes/${cls.id}/students`, { name: '曾乐' });
     const other = await post('/api/classes', { name: '二班' });
     await post(`/api/classes/${other.id}/students`, { name: '李晓雨' });
+    for (let i = 3; i <= 8; i++) await post('/api/classes', { name: `演示班级 ${i}` });
+    for (let i = 1; i <= 36; i++) {
+      await post(`/api/classes/${cls.id}/students`, { name: `演示同学 ${i}` });
+    }
     await post('/api/score', { group_id: grp.id, delta: 7 });
+    for (let i = 1; i <= 8; i++) {
+      const template = await page.request.post(url + '/api/conduct/templates/reasons', {
+        data: { name: `手机滚动验证原因 ${i}` },
+      });
+      assert.equal(template.status(), 201);
+    }
     await page.goto(url);
     await page.waitForFunction(() => sessionVerified && dataReady);
     await page.getByRole('button', { name: '惩罚', exact: true }).click();
@@ -128,15 +138,48 @@ test('选班、姓名和拼音搜索、学生及全班惩罚、记录隔离', as
     await list.getByText('暂无符合条件的记录。').waitFor();
     await page.getByRole('button', { name: '班级惩罚' }).click();
     await page.locator('#conduct-assignment-target').getByText('二班 · 全班').waitFor();
-    await page.setViewportSize({ width: 320, height: 700 });
+    await page.setViewportSize({ width: 320, height: 420 });
     const assignmentDialog = page.locator('#conduct-assignment-panel');
     const assignmentBox = await assignmentDialog.boundingBox();
     assert.ok(assignmentBox.x >= 0 && assignmentBox.x + assignmentBox.width <= 320);
+    assert.ok(assignmentBox.y >= 0 && assignmentBox.y + assignmentBox.height <= 420);
+    const choiceBody = assignmentDialog.locator('.conduct-assignment-body');
+    assert.equal(await choiceBody.evaluate(node => node.scrollHeight > node.clientHeight), true);
+    const saveBoxBeforeScroll = await submit.boundingBox();
+    await choiceBody.evaluate(node => { node.scrollTop = node.scrollHeight; });
+    assert.equal(await choiceBody.evaluate(node => node.scrollTop > 0), true);
+    const saveBoxAfterScroll = await submit.boundingBox();
+    assert.equal(saveBoxAfterScroll.y, saveBoxBeforeScroll.y);
+    assert.ok(saveBoxAfterScroll.y + saveBoxAfterScroll.height <= 420);
     assert.equal(await reasons.getByRole('radio', { name: '违反课堂纪律' }).isChecked(), true);
     assert.equal(await measures.getByText('课后反思').count(), 0);
     await measures.getByText('全班补做课堂任务', { exact: true }).click();
     await page.click('#conduct-submit');
+    await assignmentDialog.waitFor({ state: 'hidden' });
+    await page.setViewportSize({ width: 390, height: 780 });
+    const mobileNav = page.locator('#conduct-mobile-nav');
+    const recordsTab = mobileNav.getByRole('button', { name: '本班记录' });
+    const studentsTab = mobileNav.getByRole('button', { name: '学生名单' });
+    assert.equal(await studentsTab.getAttribute('aria-pressed'), 'true');
+    assert.equal(await list.isVisible(), false);
+    await recordsTab.click();
+    await list.getByRole('button', { name: '全班的惩罚详情' }).waitFor();
+    assert.equal(await roster.isVisible(), false);
+    const classes = page.locator('#conduct-classes');
+    assert.ok(await classes.evaluate(node => node.scrollWidth > node.clientWidth));
+    const lastClass = classes.getByRole('button', { name: '演示班级 8' });
+    await lastClass.click();
+    await list.getByText('暂无符合条件的记录。').waitFor();
+    const chip = await lastClass.boundingBox();
+    const rail = await classes.boundingBox();
+    assert.ok(chip.x >= rail.x && chip.x + chip.width <= rail.x + rail.width + 1);
+    await classes.getByRole('button', { name: '二班' }).click();
+    await list.getByRole('button', { name: '全班的惩罚详情' }).waitFor();
+    await studentsTab.click();
+    await roster.getByRole('button', { name: '李晓雨' }).waitFor();
+    assert.equal(await list.isVisible(), false);
     await page.setViewportSize({ width: 1280, height: 900 });
+    assert.equal(await mobileNav.isVisible(), false);
     await list.getByRole('button', { name: '全班的惩罚详情' }).waitFor();
     assert.equal(await list.locator('li').count(), 1);
     await page.locator('#conduct-classes').getByRole('button', { name: '一班' }).click();
@@ -207,6 +250,18 @@ test('选班、姓名和拼音搜索、学生及全班惩罚、记录隔离', as
     await page.locator('#layout').waitFor();
     await page.click('#btn-conduct');
     await list.getByText('林小雨', { exact: true }).first().waitFor();
+    await page.setViewportSize({ width: 390, height: 700 });
+    await page.click('#conduct-batch');
+    await firstStudent.click();
+    await page.evaluate(() => window.scrollTo(0, 400));
+    const batchAction = await page.locator('#conduct-save-batch').boundingBox();
+    assert.ok(batchAction.y >= 0 && batchAction.y + batchAction.height <= 700);
+    const navBox = await mobileNav.boundingBox();
+    assert.ok(navBox.y >= 0 && navBox.y + navBox.height <= 700);
+    await recordsTab.click();
+    await list.getByText('林小雨', { exact: true }).first().waitFor();
+    assert.equal(await roster.isVisible(), false);
+    await page.setViewportSize({ width: 1280, height: 900 });
     if (await page.locator('#btn-menu-logout').count()) {
       await page.click('#btn-backup');
       await page.click('#btn-menu-logout');
