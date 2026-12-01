@@ -29,6 +29,7 @@ def init_conduct(db):
             kind TEXT NOT NULL CHECK(kind IN ('reward', 'discipline')),
             name TEXT NOT NULL,
             content TEXT NOT NULL,
+            target_type TEXT NOT NULL DEFAULT 'student' CHECK(target_type IN ('student', 'class')),
             shared_education INTEGER NOT NULL DEFAULT 0 CHECK(
                 shared_education IN (0, 1) AND (shared_education = 0 OR kind = 'discipline')
             ),
@@ -80,8 +81,14 @@ def init_conduct(db):
             changes TEXT NOT NULL,
             PRIMARY KEY(record_id, revision)
         );
-        COMMIT;
     """)
+    columns = {row[1] for row in db.execute("PRAGMA table_info(conduct_measure_templates)")}
+    if "target_type" not in columns:
+        db.execute("""
+            ALTER TABLE conduct_measure_templates ADD COLUMN target_type TEXT NOT NULL DEFAULT 'student'
+            CHECK(target_type IN ('student', 'class'))
+        """)
+    db.commit()
 
 
 def fail(message, status=400):
@@ -119,6 +126,11 @@ def template_values(library, data):
         values["kind"] = "discipline"
         values["content"] = read_text(data, "content", "惩罚措施", 500)
         values["shared_education"] = False
+        if "target_type" in data:
+            target_type = data["target_type"]
+            if target_type not in ("student", "class"):
+                raise ValueError("请选择学生或班级模板")
+            values["target_type"] = target_type
     order, enabled = data.get("sort_order", 0), data.get("enabled", True)
     if type(order) is not int or not 0 <= order <= 999999:
         raise ValueError("排序须为 0 到 999999 的整数")
@@ -137,27 +149,31 @@ def insert_template(db, library, owner_id, values):
     ).lastrowid
 
 
-def assignment_value(db, uid, data, library, field, label, limit):
+def assignment_value(db, uid, data, library, field, label, limit, target_type=None):
     template_id = data.get(f"{field}_template_id")
     save = data.get(f"save_{field}_template", False)
     if type(save) is not bool:
         raise ValueError("保存模板选项无效")
     if template_id is not None:
         table = TEMPLATE_TABLES[library]
-        scope = PUNISHMENT_TEMPLATE if library == "measures" else "1"
+        params = [positive_id(template_id), uid]
+        scope = "1"
+        if library == "measures":
+            scope = f"{PUNISHMENT_TEMPLATE} AND target_type=?"
+            params.append(target_type)
         template = db.execute(
             f"SELECT * FROM {table} WHERE id=? AND owner_id=? AND enabled=1 AND {scope}",
-            (positive_id(template_id), uid),
+            params,
         ).fetchone()
         if not template:
-            raise ValueError(f"{label}模板不可用，请重新选择")
+            raise ValueError(f"{label}模板不可用，请选择适用的模板")
         return template["content" if library == "measures" else "name"]
 
     value = read_text(data, field, label, limit)
     if save:
         values = {"name": value[:80]}
         if library == "measures":
-            values["content"] = value
+            values.update(content=value, target_type=target_type)
         insert_template(db, library, uid, template_values(library, values))
     return value
 
@@ -306,7 +322,7 @@ def register_conduct_routes(app, get_db, current_user, login_required, now):
                 targets = [(cls["id"], cls["name"], None, None)]
             else:
                 targets = assignment_targets(db, cls, data.get("target_ids"))
-            content = assignment_value(db, uid, data, "measures", "content", "惩罚措施", 500)
+            content = assignment_value(db, uid, data, "measures", "content", "惩罚措施", 500, target_type)
             reason = assignment_value(db, uid, data, "reasons", "reason", "原因", 80)
             notes = read_text(data, "notes", "补充说明", 1000, optional=True)
         except ValueError as exc:

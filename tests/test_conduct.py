@@ -116,6 +116,45 @@ class ConductTests(unittest.TestCase):
         record = self.get_record(rid)
         self.assertEqual((record["content"], record["reason"]), ("课后完成书面反思", "帮助同学"))
 
+    def test_measure_templates_match_assignment_scope_and_custom_template_uses_its_scope(self):
+        base = "/api/conduct/templates"
+        student = self.create(f"{base}/measures", {"name": "个人反思", "content": "个人书面反思"}, 201)
+        whole = self.create(f"{base}/measures", {
+            "target_type": "class", "name": "全班补做", "content": "全班补做课堂任务",
+        }, 201)
+        reason = self.create(f"{base}/reasons", {"name": "任务未完成"}, 201)
+        whole_class = {"target_type": "class", "target_ids": [self.cid]}
+        for invalid in ({"content_template_id": whole}, {**whole_class, "content_template_id": student}):
+            result = self.client.post("/api/conduct/records", json=self.assignment(**invalid, reason_template_id=reason))
+            self.assertEqual(result.status_code, 400)
+        individual_record, = self.distribute(content_template_id=student, reason_template_id=reason)
+        class_record, = self.distribute(**whole_class, content_template_id=whole, reason_template_id=reason)
+        self.assertEqual(self.get_record(individual_record)["reason"], self.get_record(class_record)["reason"])
+        self.distribute(**whole_class, content="共同复盘操作流程", save_content_template=True)
+        templates = self.client.get(f"{base}/measures").json
+        self.assertEqual({item["name"]: item["target_type"] for item in templates}, {
+            "个人反思": "student", "全班补做": "class", "共同复盘操作流程": "class",
+        })
+        result = self.client.put(f"{base}/measures/{whole}", json={"name": "更新", "content": "共同补做"})
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(next(item["target_type"] for item in self.client.get(f"{base}/measures").json
+                              if item["id"] == whole), "class")
+        self.assertEqual(self.get_record(class_record)["content"], "全班补做课堂任务")
+
+    def test_migrates_existing_measure_template_as_student_and_preserves_history(self):
+        record, = self.distribute()
+        before = self.get_record(record)
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("ALTER TABLE conduct_measure_templates DROP COLUMN target_type")
+            tid = db.execute(
+                "INSERT INTO conduct_measure_templates(owner_id, kind, name, content) VALUES (1, 'discipline', '原模板', '原内容')",
+            ).lastrowid
+        module.init_db()
+        module.init_db()
+        templates = self.client.get("/api/conduct/templates/measures").json
+        self.assertEqual([(item["id"], item["target_type"]) for item in templates], [(tid, "student")])
+        self.assertEqual(self.get_record(record), before)
+
     def test_rejects_rewards_and_groups_and_filters_legacy_records(self):
         group = {"target_type": "group", "target_ids": [self.gid]}
         for overrides in ({"kind": "reward"}, group, {**group, "shared_education": True}):

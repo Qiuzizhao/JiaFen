@@ -48,7 +48,8 @@ test('选班、姓名和拼音搜索、学生及全班惩罚、记录隔离', as
     await post('/api/score', { group_id: grp.id, delta: 7 });
     await page.goto(url);
     await page.waitForFunction(() => sessionVerified && dataReady);
-    await page.click('#btn-conduct');
+    await page.getByRole('button', { name: '惩罚', exact: true }).click();
+    await page.getByRole('heading', { name: '惩罚', exact: true }).waitFor();
     const assign = page.locator('#conduct-assign');
     const list = page.locator('#conduct-record-list');
     const roster = page.locator('#conduct-student-list');
@@ -71,7 +72,15 @@ test('选班、姓名和拼音搜索、学生及全班惩罚、记录隔离', as
     await manager.waitFor();
     await templateForm.locator('[name=name]').fill('课后反思');
     await templateForm.getByRole('button', { name: '新增模板' }).click();
-    await manager.locator('#conduct-template-list').getByText('课后反思').waitFor();
+    const templateList = manager.locator('#conduct-template-list');
+    await templateList.getByText('课后反思').waitFor();
+    await manager.getByRole('button', { name: '班级惩罚模板' }).click();
+    assert.equal(await templateList.getByText('课后反思').count(), 0);
+    await templateForm.locator('[name=name]').fill('全班补做课堂任务');
+    await templateForm.getByRole('button', { name: '新增模板' }).click();
+    await templateList.getByText('全班补做课堂任务').waitFor();
+    await manager.getByRole('button', { name: '学生惩罚模板' }).click();
+    assert.equal(await templateList.getByText('全班补做课堂任务').count(), 0);
     await manager.getByRole('button', { name: '原因模板' }).click();
     await templateForm.locator('[name=name]').fill('违反课堂纪律');
     await templateForm.getByRole('button', { name: '新增模板' }).click();
@@ -82,6 +91,7 @@ test('选班、姓名和拼音搜索、学生及全班惩罚、记录隔离', as
     await page.locator('#conduct-assignment-target').getByText('一班 · 林小雨').waitFor();
     assert.equal(await assign.locator('select').count(), 0);
     const measures = assign.getByRole('group', { name: '惩罚措施' });
+    assert.equal(await measures.getByText('全班补做课堂任务').count(), 0);
     const reasons = assign.getByRole('group', { name: '原因' });
     const submit = assign.getByRole('button', { name: '保存记录' });
     assert.equal(await submit.isDisabled(), true);
@@ -123,6 +133,8 @@ test('选班、姓名和拼音搜索、学生及全班惩罚、记录隔离', as
     const assignmentBox = await assignmentDialog.boundingBox();
     assert.ok(assignmentBox.x >= 0 && assignmentBox.x + assignmentBox.width <= 320);
     assert.equal(await reasons.getByRole('radio', { name: '违反课堂纪律' }).isChecked(), true);
+    assert.equal(await measures.getByText('课后反思').count(), 0);
+    await measures.getByText('全班补做课堂任务', { exact: true }).click();
     await page.click('#conduct-submit');
     await page.setViewportSize({ width: 1280, height: 900 });
     await list.getByRole('button', { name: '全班的惩罚详情' }).waitFor();

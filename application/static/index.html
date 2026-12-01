@@ -40,7 +40,7 @@
       <div class="brand">课堂小组积分 <span id="sync-status" class="sync-status offline" title="正在后台连接并核对数据">未同步</span></div>
       <div class="actions">
         <button id="btn-rewards" class="ghost" aria-pressed="false">奖励</button>
-        <button id="btn-conduct" class="ghost" type="button" aria-pressed="false" aria-controls="conduct-page">惩罚记录</button>
+        <button id="btn-conduct" class="ghost" type="button" aria-pressed="false" aria-controls="conduct-page">惩罚</button>
         <button id="btn-lessons" class="ghost" type="button">课堂</button>
         <button id="btn-archives" class="ghost" type="button" aria-haspopup="dialog" aria-controls="archives-modal">归档</button>
         <button id="btn-settings" class="ghost" type="button" aria-haspopup="dialog" aria-controls="site-settings-modal">设置</button>
@@ -77,7 +77,7 @@
 
     <section id="conduct-page" class="workspace-page hidden" aria-labelledby="conduct-title">
       <div class="conduct-header">
-        <h2 id="conduct-title">惩罚记录</h2>
+        <h2 id="conduct-title">惩罚</h2>
         <button id="conduct-template-open" class="ghost" type="button">管理模板</button>
       </div>
       <nav id="conduct-classes" aria-label="选择班级"></nav>
@@ -146,7 +146,8 @@
         </div>
         <p id="conduct-template-message" class="conduct-message" role="status"></p>
         <div class="conduct-nav" role="group" aria-label="模板类别">
-          <button type="button" class="nav-tab on" data-conduct-library="measures" aria-pressed="true">惩罚模板</button>
+          <button type="button" class="nav-tab on" data-conduct-library="student" aria-pressed="true">学生惩罚模板</button>
+          <button type="button" class="nav-tab" data-conduct-library="class" aria-pressed="false">班级惩罚模板</button>
           <button type="button" class="nav-tab" data-conduct-library="reasons" aria-pressed="false">原因模板</button>
         </div>
         <form id="conduct-template-form" class="conduct-form">
@@ -594,6 +595,6 @@
   <script src="/app.js?v=20261201-conduct"></script>
   <script src="/lessons.js?v=20261102i"></script>
   <script src="/archives.js?v=20261010d"></script>
-  <script src="/conduct.js?v=20261201j"></script>
+  <script src="/conduct.js?v=20261202a"></script>
 </body>
 </html>

@@ -25,7 +25,7 @@
   const actionNames = { created: '新增记录', edited: '修改内容', status_changed: '更新执行状态', revoked: '撤销记录' };
   const changeNames = { content: '惩罚措施', reason: '原因', notes: '补充说明', status: '执行状态', completed_at: '执行时间' };
   const emptyLibraries = () => ({ measures: [], reasons: [] });
-  let templateLibrary = 'measures';
+  let templateLibrary = 'student';
   let classes = [];
   let selectedClass = null;
   let roster = [];
@@ -179,6 +179,7 @@
 
   function openAssignment(targetType, students = []) {
     if (!selectedClass || assignmentPanel.open) return;
+    const changedScope = assignment && assignment.target_type !== targetType;
     assignment = {
       class_id: selectedClass.id,
       target_type: targetType,
@@ -193,7 +194,7 @@
     $('#conduct-assignment-target').textContent = label;
     $('#conduct-assignment-title').textContent = targetType === 'class' ? '新增班级惩罚' : '新增学生惩罚';
     $('#conduct-submit').textContent = students.length > 1 ? `保存 ${students.length} 条记录` : '保存记录';
-    updateAssignmentSubmit();
+    updateAssignmentTemplates(changedScope);
     assignmentPanel.showModal();
     const choices = assign.querySelector('[data-conduct-choices="content"]');
     (choices.querySelector(':checked') || choices.querySelector('input'))?.focus({ preventScroll: true });
@@ -212,11 +213,17 @@
     });
   }
 
-  function updateAssignmentTemplates() {
-    for (const [fieldName, library] of [['content', 'measures'], ['reason', 'reasons']]) {
-      const available = libraries[library].filter(item => item.enabled);
+  function templateItems(library) {
+    if (library === 'reasons') return libraries.reasons;
+    return libraries.measures.filter(item => item.target_type === library);
+  }
+
+  function updateAssignmentTemplates(resetMeasure = false) {
+    const scope = assignment?.target_type || 'student';
+    for (const [fieldName, library] of [['content', scope], ['reason', 'reasons']]) {
+      const available = templateItems(library).filter(item => item.enabled);
       const container = assign.querySelector(`[data-conduct-choices="${fieldName}"]`);
-      const previous = assignmentChoice(fieldName);
+      const previous = fieldName === 'content' && resetMeasure ? '' : assignmentChoice(fieldName);
       const hadOnlyCustom = previous === 'custom' && container.children.length === 1;
       const keepCustom = previous === 'custom' && (!hadOnlyCustom || field(assign, fieldName).value.trim());
       const previousTemplate = previous === 'custom' ? '' : previous;
@@ -538,7 +545,7 @@
   function resetTemplateEditor(template = null) {
     editingTemplate = template?.id ?? null;
     templates.reset();
-    const measures = templateLibrary === 'measures';
+    const measures = templateLibrary !== 'reasons';
     $('#conduct-template-content').classList.toggle('hidden', !measures);
     if (template) {
       field(templates, 'name').value = template.name;
@@ -554,7 +561,7 @@
 
   function renderTemplates() {
     const container = $('#conduct-template-list');
-    const library = libraries[templateLibrary];
+    const library = templateItems(templateLibrary);
     if (!library.length) {
       showEmpty(container, '暂无模板，可在上方新增。');
       return;
@@ -574,15 +581,16 @@
   async function saveTemplate(button, id, method, body) {
     if (button.disabled) return;
     const library = templateLibrary;
+    const endpoint = library === 'reasons' ? 'reasons' : 'measures';
     const version = epoch;
     button.disabled = true;
     message('');
     try {
-      await api(`${prefix}/templates/${library}${id ? `/${id}` : ''}`, { method, body });
+      await api(`${prefix}/templates/${endpoint}${id ? `/${id}` : ''}`, { method, body });
       if (version !== epoch) return;
-      const list = await api(`${prefix}/templates/${library}`);
+      const list = await api(`${prefix}/templates/${endpoint}`);
       if (version !== epoch) return;
-      libraries[library] = list;
+      libraries[endpoint] = list;
       if (templateLibrary === library) {
         if (method !== 'DELETE' || id === editingTemplate) resetTemplateEditor();
         renderTemplates();
@@ -687,7 +695,8 @@
       name: field(templates, 'name').value, sort_order: field(templates, 'sort_order').valueAsNumber,
       enabled: field(templates, 'enabled').checked,
     };
-    if (templateLibrary === 'measures') {
+    if (templateLibrary !== 'reasons') {
+      body.target_type = templateLibrary;
       body.content = field(templates, 'content').value.trim() || body.name;
     }
     void saveTemplate(templates.querySelector('[type=submit]'), editingTemplate, editingTemplate ? 'PUT' : 'POST', body);
@@ -696,7 +705,7 @@
   $('#conduct-template-list').addEventListener('click', event => {
     const editor = event.target.closest('[data-template-edit]');
     if (editor) {
-      resetTemplateEditor(libraries[templateLibrary].find(item => item.id === Number(editor.dataset.templateEdit)));
+      resetTemplateEditor(templateItems(templateLibrary).find(item => item.id === Number(editor.dataset.templateEdit)));
       field(templates, 'name').focus();
     }
     const remove = event.target.closest('[data-template-delete]');
@@ -740,7 +749,7 @@
     $('#conduct-assignment-cancel').disabled = false;
     setBatch(false);
     page.querySelectorAll('details').forEach(section => { section.open = false; });
-    showTemplateLibrary('measures');
+    showTemplateLibrary('student');
     updateAssignmentTemplates();
     message('');
     detailError('');
