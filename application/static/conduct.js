@@ -10,6 +10,7 @@
   const narrowScreen = window.matchMedia('(max-width: 720px)');
   const topbar = $('#app > .topbar');
   const visualViewport = window.visualViewport;
+  const studentTapTolerance = 12;
   const studentList = $('#conduct-student-list');
   const search = $('#conduct-search');
   const statusFilter = $('#conduct-status-filter');
@@ -35,6 +36,7 @@
   let selectedClass = null;
   let roster = [];
   let rosterLoad = 0;
+  let studentTouch = null;
   let assignment = null;
   const picked = new Set();
   let libraries = emptyLibraries();
@@ -111,6 +113,42 @@
   function visibleStudents() {
     const query = normalizeName(search.value);
     return roster.filter(student => matchName(student, query));
+  }
+
+  function beginStudentTouch(event) {
+    if (event.pointerType !== 'touch') {
+      studentTouch = null;
+      return;
+    }
+    if (!event.isPrimary) {
+      if (studentTouch) studentTouch.cancelled = true;
+      return;
+    }
+    studentTouch = {
+      id: event.pointerId,
+      card: event.target.closest('[data-student-id]'),
+      x: event.clientX,
+      y: event.clientY,
+      scrollY: window.scrollY,
+      cancelled: false,
+    };
+  }
+
+  function updateStudentTouch(event) {
+    if (!studentTouch || studentTouch.id !== event.pointerId) return;
+    if (event.type === 'pointercancel'
+      || Math.hypot(event.clientX - studentTouch.x, event.clientY - studentTouch.y) > studentTapTolerance) {
+      studentTouch.cancelled = true;
+    }
+  }
+
+  function ignoreStudentClick(event, button) {
+    if (!studentTouch || (!event.detail && event.pointerType !== 'touch')) return false;
+    if (studentTouch.cancelled || studentTouch.card !== button || Math.abs(window.scrollY - studentTouch.scrollY) > 4) {
+      return true;
+    }
+    studentTouch = null;
+    return false;
   }
 
   function renderRoster() {
@@ -686,9 +724,13 @@
       openAssignment('student', matches);
     }
   });
+  page.addEventListener('pointerdown', beginStudentTouch, { capture: true, passive: true });
+  for (const name of ['pointermove', 'pointerup', 'pointercancel']) {
+    document.addEventListener(name, updateStudentTouch, { capture: true, passive: true });
+  }
   studentList.addEventListener('click', event => {
     const button = event.target.closest('[data-student-id]');
-    if (!button) return;
+    if (!button || ignoreStudentClick(event, button)) return;
     const student = roster.find(item => item.id === Number(button.dataset.studentId));
     if (!student) return;
     if (!batch) {
@@ -779,6 +821,7 @@
     recordsLoad++;
     detailLoad++;
     rosterLoad++;
+    studentTouch = null;
     classes = [];
     selectedClass = null;
     roster = [];

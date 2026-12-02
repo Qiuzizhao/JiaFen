@@ -273,6 +273,57 @@ test('选班、姓名和拼音搜索、学生及全班惩罚、记录隔离', as
     assert.equal(await list.locator('li').count(), 0);
     assert.equal(await dialog.locator('#conduct-audit li').count(), 0);
     assert.deepEqual(errors, []);
+    const touchPage = await browser.newPage({ viewport: { width: 390, height: 700 }, hasTouch: true, isMobile: true });
+    touchPage.setDefaultTimeout(8000);
+    const touchLogin = await touchPage.request.post(`${url}/api/login`, {
+      data: { username: 'teacher', password: 'test-password' },
+    });
+    assert.equal(touchLogin.status(), 200);
+    await touchPage.goto(url);
+    await touchPage.waitForFunction(() => sessionVerified && dataReady);
+    await touchPage.locator('#btn-conduct').tap();
+    const touchStudent = touchPage.locator('#conduct-student-list').getByRole('button', { name: /林小雨/ });
+    await touchStudent.waitFor();
+    const touchDialog = touchPage.locator('#conduct-assignment-panel');
+    const touch = await touchPage.context().newCDPSession(touchPage);
+
+    async function swipeFromStudent() {
+      await touchPage.evaluate(() => window.scrollTo(0, 0));
+      const card = await touchStudent.boundingBox();
+      const x = Math.round(card.x + card.width / 2);
+      const y = Math.round(card.y + card.height / 2);
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+      for (let distance = 15; distance <= 165; distance += 15) {
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y - distance }] });
+      }
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await touchPage.waitForFunction(() => window.scrollY > 0);
+      // Reproduce the compatibility click some touch browsers deliver after a swipe.
+      await touchStudent.dispatchEvent('click', { detail: 1 });
+    }
+
+    await swipeFromStudent();
+    assert.equal(await touchDialog.isVisible(), false);
+    await touchStudent.press('Enter');
+    await touchDialog.waitFor();
+    await touchPage.locator('#conduct-assignment-cancel').tap();
+    await touchPage.evaluate(() => window.scrollTo(0, 0));
+    await touchStudent.tap();
+    await touchDialog.waitFor();
+    await touchPage.locator('#conduct-assignment-cancel').tap();
+    await touchPage.locator('#conduct-batch').tap();
+    await swipeFromStudent();
+    assert.equal(await touchStudent.getAttribute('aria-pressed'), 'false');
+    const pointer = { pointerType: 'touch', pointerId: 17, isPrimary: true, clientX: 100, clientY: 450 };
+    await touchStudent.dispatchEvent('pointerdown', pointer);
+    await touchStudent.dispatchEvent('pointermove', { ...pointer, clientX: 125 });
+    await touchStudent.dispatchEvent('pointerup', pointer);
+    await touchStudent.dispatchEvent('click', { detail: 1 });
+    assert.equal(await touchStudent.getAttribute('aria-pressed'), 'false');
+    await touchPage.evaluate(() => window.scrollTo(0, 0));
+    await touchStudent.tap();
+    assert.equal(await touchStudent.getAttribute('aria-pressed'), 'true');
+
   } finally {
     await browser?.close();
     const exited = new Promise(resolve => server.once('exit', resolve));
