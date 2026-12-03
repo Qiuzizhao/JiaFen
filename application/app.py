@@ -302,6 +302,11 @@ def init_db():
             last_login_at TEXT
         );
 
+        CREATE TABLE IF NOT EXISTS account_class_selection (
+            owner_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+            class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE
+        );
+
         CREATE TABLE IF NOT EXISTS reward_settings (
             owner_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
             step INTEGER NOT NULL DEFAULT 10 CHECK(step BETWEEN 1 AND 10000)
@@ -557,6 +562,13 @@ def user_json(u):
     }
 
 
+def selected_class_id(uid):
+    row = get_db().execute(
+        "SELECT class_id FROM account_class_selection WHERE owner_id=?", (uid,)
+    ).fetchone()
+    return row["class_id"] if row else None
+
+
 def is_authenticated():
     return current_user() is not None
 
@@ -632,7 +644,31 @@ def _login_ok(key):
 @app.route("/api/me")
 def me():
     u = current_user()
-    return jsonify({"authed": u is not None, "user": user_json(u) if u else None})
+    return jsonify({
+        "authed": u is not None,
+        "user": user_json(u) if u else None,
+        "current_class_id": selected_class_id(u["id"]) if u else None,
+    })
+
+
+@app.route("/api/me/current-class", methods=["PUT"])
+@login_required
+def select_class():
+    data = request.get_json(silent=True)
+    cid = data.get("class_id") if isinstance(data, dict) else None
+    if type(cid) is not int or not 0 < cid < 2**63:
+        return jsonify({"error": "班级编号无效"}), 400
+    db = get_db()
+    updated = db.execute(
+        "INSERT INTO account_class_selection(owner_id, class_id) "
+        "SELECT owner_id, id FROM classes WHERE owner_id=? AND id=? "
+        "ON CONFLICT(owner_id) DO UPDATE SET class_id=excluded.class_id",
+        (session["uid"], cid),
+    )
+    if not updated.rowcount:
+        return jsonify({"error": "班级不存在"}), 404
+    db.commit()
+    return jsonify({"ok": True})
 
 
 @app.route("/api/login", methods=["POST"])
@@ -656,7 +692,7 @@ def login():
     session["uid"] = row["id"]
     db.execute("UPDATE users SET last_login_at=datetime('now','localtime') WHERE id=?", (row["id"],))
     db.commit()
-    return jsonify({"ok": True, "user": user_json(row)})
+    return jsonify({"ok": True, "user": user_json(row), "current_class_id": selected_class_id(row["id"])})
 
 
 @app.route("/api/logout", methods=["POST"])

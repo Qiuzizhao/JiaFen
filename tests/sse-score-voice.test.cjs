@@ -6,7 +6,7 @@ const vm = require('node:vm');
 
 const source = readFileSync(join(__dirname, '../application/static/app.js'), 'utf8');
 const connect = source.slice(source.indexOf('function openSSE() {'), source.indexOf('function startSseWatchdog()'));
-const remote = source.slice(source.indexOf('function announceRemoteScore(data) {'), source.indexOf('async function bootstrap()'));
+const remote = source.slice(source.indexOf('function announceRemoteScore(data) {'), source.indexOf('async function bootstrap('));
 const voice = source.slice(source.indexOf('const VOICE_KEY ='), source.indexOf('// ---------------- 小组组员积分'));
 
 function desktop() {

@@ -63,8 +63,43 @@ function setThemeColor(dark) {
   if (m) m.setAttribute('content', dark ? '#0f172a' : '#ffffff');
 }
 
-function saveSel() { localStorage.setItem('jiafen.currentClassId', String(state.currentClassId || '')); }
-function loadSel() { const v = localStorage.getItem('jiafen.currentClassId'); return v ? Number(v) : null; }
+const CLASS_SELECTION_API = '/api/me/current-class';
+const CLASS_SELECTION_PREFIX = 'jiafen.currentClassId.';
+let classSelectionWrite = Promise.resolve();
+
+function saveSel() {
+  const userId = state.user?.id;
+  if (userId == null) return;
+  try { localStorage.setItem(CLASS_SELECTION_PREFIX + userId, String(state.currentClassId ?? '')); } catch (_) {}
+}
+function loadSel(userId) {
+  if (userId == null) return null;
+  try {
+    const value = localStorage.getItem(CLASS_SELECTION_PREFIX + userId) ?? localStorage.getItem('jiafen.currentClassId');
+    const id = Number(value);
+    return Number.isSafeInteger(id) && id > 0 ? id : null;
+  } catch (_) { return null; }
+}
+function selectClass(id) {
+  state.currentClassId = id;
+  saveSel();
+  if (getCurrentClass()) renderDashboard();
+  if (sessionVerified && dataReady) {
+    const userId = state.user.id;
+    // 同一页面连续选班时，按点击顺序保存，避免较早的请求最后写入。
+    classSelectionWrite = classSelectionWrite.then(async () => {
+      if (!sessionVerified || state.user?.id !== userId || state.currentClassId !== id) return;
+      try {
+        await api(CLASS_SELECTION_API, { method: 'PUT', body: { class_id: id }, keepalive: true });
+      } catch (error) {
+        if (state.user?.id === userId && state.currentClassId === id) {
+          alert('班级同步失败：' + error.message);
+        }
+      }
+    });
+  }
+  if (sessionVerified) void refresh();
+}
 function getCurrentClass() { return state.classes.find(c => c.id === state.currentClassId) || null; }
 function findGroup(gid) {
   for (const c of state.classes) {
@@ -606,7 +641,7 @@ async function api(path, opts = {}) {
   } finally {
     if (timeout !== null) clearTimeout(timeout);
     if (mutating) { pendingOps--; renderSyncStatus(); }
-    if (mutating && succeeded && !path.startsWith('/api/conduct/')) {
+    if (mutating && succeeded && path !== CLASS_SELECTION_API && !path.startsWith('/api/conduct/')) {
       scheduleStartupSnapshot();
       document.dispatchEvent(new Event('jiafen:lessons'));
       scheduleMonthlyLeaderboardRefresh();
@@ -697,9 +732,7 @@ function renderSidebar() {
   el.querySelectorAll('.class-item').forEach(item => {
     item.addEventListener('click', e => {
       if (e.target.closest('button')) return;
-      state.currentClassId = Number(item.dataset.id);
-      saveSel();
-      refresh();
+      selectClass(Number(item.dataset.id));
       closeMobileClassPanel();
     });
   });
@@ -1221,7 +1254,7 @@ function showStartupSnapshot(saved) {
   state.user = saved.user;
   state.classes = saved.classes;
   state.history = saved.history;
-  state.currentClassId = loadSel();
+  state.currentClassId = loadSel(saved.user.id);
   showApp();
   renderAccount();
   renderDashboard();
@@ -1247,6 +1280,7 @@ async function refresh() {
   if (state.dragActive) { state.pendingRefresh = true; return; }
   refreshing = true;
   const requestedUser = state.user;
+  const requestedClassId = state.currentClassId;
   try {
     const [classes, history] = await Promise.all([
       api('/api/classes'),
@@ -1257,6 +1291,8 @@ async function refresh() {
     saveStartupSnapshot(state.user, classes, history);
     state.classes = classes;
     state.history = history;
+    if (state.currentClassId === requestedClassId && !getCurrentClass()) state.currentClassId = null;
+    saveSel();
     if (pendingDeltas.size) {
       state.classes.forEach(c => c.groups.forEach(g => {
         const d = pendingDeltas.get(g.id);
@@ -1441,9 +1477,7 @@ async function createClass() {
   try {
     const res = await api('/api/classes', { method: 'POST', body: { name } });
     input.value = '';
-    state.currentClassId = res.id;
-    saveSel();
-    await refresh();
+    selectClass(res.id);
     closeMobileClassPanel();
   } catch (e) { alert(e.message); }
 }
@@ -1581,7 +1615,7 @@ async function doLogin() {
     const res = await api('/api/login', { method: 'POST', body: { username, password: pw } });
     state.user = res.user || null;
     $('#login-pw').value = '';   // 登录成功后立刻清空，别把密码留在输入框里
-    await bootstrap();
+    await bootstrap(res.current_class_id);
   } catch (e) { $('#login-err').textContent = e.message; }
 }
 async function doLogout() {
@@ -1822,7 +1856,7 @@ function handleRemoteUpdate(data) {
   }
   refresh();
 }
-async function bootstrap() {
+async function bootstrap(currentClassId = null) {
   startupCheckingEnabled = false;
   sessionVerified = true;
   dataReady = false;
@@ -1837,7 +1871,7 @@ async function bootstrap() {
   state.history = saved?.history || [];
   showApp();
   renderAccount();
-  state.currentClassId = loadSel();
+  state.currentClassId = currentClassId ?? loadSel(state.user?.id);
   renderDashboard();
   renderSyncStatus();
   openSSE();
@@ -1857,7 +1891,7 @@ async function verifyStartupSession() {
     if (!response.ok) throw new Error('登录检查暂未完成');
     const m = await response.json();
     if (!startupCheckingEnabled || sessionVerified) return;
-    if (m.authed) { state.user = m.user || null; await bootstrap(); }
+    if (m.authed) { state.user = m.user || null; await bootstrap(m.current_class_id); }
     else showLogin();
   } catch (e) {
     // 网络暂时不可用时保留已显示的界面，以「未同步」提示，稍后继续检查。
@@ -3379,10 +3413,8 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#class-name').addEventListener('keydown', e => { if (e.key === 'Enter') createClass(); });
   $('#mobile-class-select').addEventListener('change', e => {
     const v = e.target.value;
-    if (!v) return;
-    state.currentClassId = Number(v);
-    saveSel();
-    refresh();
+    if (v) selectClass(Number(v));
+    else renderMobileClassSelect();
   });
   $('#btn-classes').addEventListener('click', openMobileClassPanel);
   $('#btn-class-close').addEventListener('click', closeMobileClassPanel);
