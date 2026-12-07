@@ -14,7 +14,7 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=20260915">
   <link rel="icon" href="/favicon.ico?v=20260915" sizes="any">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=20260915">
-  <link rel="stylesheet" href="/style.css?v=20261201b">
+  <link rel="stylesheet" href="/style.css?v=20261207a">
   <link rel="stylesheet" href="/conduct.css?v=20261202c">
 </head>
 <body>
@@ -368,9 +368,13 @@
       </div>
       <label for="archive-name">名称</label>
       <input id="archive-name" type="text" maxlength="40" placeholder="可留空">
-      <label for="archive-cutoff">截止时间（北京时间）</label>
-      <input id="archive-cutoff" type="datetime-local" step="1" required>
-      <p id="archive-available" class="muted small"></p>
+      <label class="archive-cutoff-option"><input id="archive-select-cutoff" type="checkbox"> 指定过去时刻</label>
+      <p id="archive-mode-note" class="muted small"></p>
+      <div id="archive-cutoff-row" class="hidden">
+        <label for="archive-cutoff">截止时间（北京时间）</label>
+        <input id="archive-cutoff" type="datetime-local" step="1" required disabled>
+        <p id="archive-available" class="muted small"></p>
+      </div>
       <p id="archive-create-error" class="err" role="alert"></p>
       <div class="modal-actions">
         <button id="archive-create-cancel" class="ghost" type="button">取消</button>
@@ -600,9 +604,9 @@
     <div id="projector-board" class="projector-board"></div>
   </div>
 
-  <script src="/app.js?v=20261203-class-selection"></script>
+  <script src="/app.js?v=20261207a"></script>
   <script src="/lessons.js?v=20261102i"></script>
-  <script src="/archives.js?v=20261010d"></script>
+  <script src="/archives.js?v=20261207a"></script>
   <script src="/conduct.js?v=20261202d"></script>
 </body>
 </html>

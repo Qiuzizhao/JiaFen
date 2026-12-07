@@ -1120,6 +1120,11 @@ html { -webkit-text-size-adjust: 100%; }
 .archive-create-box { width: min(390px, 100%); }
 .archive-create-box label { display: block; margin: 16px 0 7px; font-size: 13px; font-weight: 600; }
 .archive-create-box input { display: block; width: 100%; min-width: 0; }
+.archive-create-box .archive-cutoff-option { display: flex; align-items: center; gap: 6px; }
+.archive-create-box .archive-cutoff-option input { width: auto; }
+#archive-mode-note { margin: 7px 0; }
+#archives-detail .lb-period-controls { flex-wrap: wrap; margin: 10px 0; }
+#archive-rank-month { max-width: 100%; min-width: 0; }
 .archive-create-box #archive-available { margin: 10px 0; font-size: 12px; }
 .archives-box .archive-rank-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 14px; }
 .archive-class-nav { margin-top: 4px; }

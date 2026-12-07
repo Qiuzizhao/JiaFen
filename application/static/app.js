@@ -668,6 +668,7 @@ function showLogin() {
   state.authed = false;
   state.user = null;
   document.dispatchEvent(new Event('jiafen:lesson-session-ended'));
+  document.dispatchEvent(new Event('jiafen:archive-session-ended'));
   document.dispatchEvent(new Event('jiafen:conduct-session-ended'));
   closeConductWorkspace();
   $('#group-create-modal').classList.add('hidden');

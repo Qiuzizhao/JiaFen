@@ -19,7 +19,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 from lessons import init_lessons, assign_new_scores, touch_lesson_records, register_lesson_routes
-from averages import register_average_routes
+from averages import calculate_class, register_average_routes
 from conduct import init_conduct, register_conduct_routes
 from app_settings import init_app_settings, account_settings, validate_settings, save_account_settings, register_settings_routes
 from monthly_rewards import init_monthly_rewards, monthly_settings, record_monthly_rewards, register_monthly_reward_routes, valid_month, valid_months
@@ -125,6 +125,7 @@ def configure_response_cache(resp):
 def init_archive_history(conn):
     """Keep ranking history independently of the editable scoring log."""
     conn.executescript("""
+        BEGIN IMMEDIATE;
         CREATE TABLE IF NOT EXISTS ranking_history_bounds (
             owner_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
             available_from TEXT NOT NULL
@@ -149,6 +150,7 @@ def init_archive_history(conn):
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
             title TEXT NOT NULL, cutoff_at TEXT NOT NULL, snapshot TEXT NOT NULL,
+            leaderboard_snapshot TEXT,
             created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f','now'))
         );
         CREATE INDEX IF NOT EXISTS idx_ranking_archives_owner ON ranking_archives(owner_id,id);
@@ -180,6 +182,9 @@ def init_archive_history(conn):
             WHERE id=OLD.class_id AND EXISTS(SELECT 1 FROM users WHERE id=owner_id);
         END;
     """)
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(ranking_archives)")}
+    if "leaderboard_snapshot" not in columns:
+        conn.execute("ALTER TABLE ranking_archives ADD COLUMN leaderboard_snapshot TEXT")
     # Existing users start from a verified current baseline; missing old logs are not fabricated.
     owners = conn.execute("SELECT id FROM users WHERE id NOT IN (SELECT owner_id FROM ranking_history_bounds)").fetchall()
     for owner in owners:
@@ -190,6 +195,8 @@ def init_archive_history(conn):
         conn.execute("INSERT INTO ranking_group_history(owner_id,group_id,class_id,name,score,sort_order,active,at) "
                      "SELECT c.owner_id,g.id,g.class_id,g.name,g.score,g.sort_order,1,? "
                      "FROM groups g JOIN classes c ON c.id=g.class_id WHERE c.owner_id=?", (at, owner[0]))
+
+    conn.commit()
 
 
 def beijing_now():
@@ -1675,6 +1682,72 @@ def rankings_at(db, owner_id, cutoff):
              for g in groups if g["class_id"] == c["class_id"]]} for c in classes]
 
 
+def snapshot_archive_leaderboard(db, uid, at):
+    """Snapshot the live ranking inputs inside the same transaction as the archive."""
+    local = at.astimezone(timezone(timedelta(hours=8)))
+    end = local.strftime("%Y-%m-%d %H:%M:%S.%f")
+    cutoff_month = local.strftime("%Y-%m")
+    classes = [dict(row) for row in db.execute("SELECT id,name FROM classes WHERE owner_id=? ORDER BY id", (uid,))]
+    monthly = {}
+    student_totals = {}
+    class_months = {}
+    group_rows = db.execute(
+        "SELECT class_id,group_id,substr(occurred_at,1,7) AS month,SUM(delta) AS score "
+        "FROM monthly_score_entries WHERE owner_id=? AND voided_at IS NULL AND occurred_at<? "
+        "GROUP BY class_id,group_id,month", (uid, end),
+    )
+    for row in group_rows:
+        month = row["month"]
+        scores = monthly.setdefault(month, {"groups": {}, "students": {}})["groups"]
+        gid = row["group_id"]
+        scores[gid] = scores.get(gid, 0) + row["score"]
+        class_months.setdefault(row["class_id"], set()).add(month)
+    for row in db.execute(
+        "SELECT s.id,substr(e.created_at,1,7) AS month,SUM(e.delta) AS score "
+        "FROM student_score_entries e JOIN students s ON s.id=e.student_id AND s.class_id=e.class_id "
+        "JOIN classes c ON c.id=s.class_id WHERE c.owner_id=? AND e.created_at<? GROUP BY s.id,month",
+        (uid, end),
+    ):
+        sid, month, score = row
+        monthly.setdefault(month, {"groups": {}, "students": {}})["students"][sid] = score
+        student_totals[sid] = student_totals.get(sid, 0) + score
+    for cid, month in db.execute(
+        "SELECT DISTINCT class_id,substr(start_at,1,7) FROM lessons "
+        "WHERE owner_id=? AND archived_at IS NULL AND start_at<?", (uid, end),
+    ):
+        class_months.setdefault(cid, set()).add(month)
+    start_date = account_settings(db, uid)["average_start_date"]
+    averages = {}
+    for cls in classes:
+        cid = cls["id"]
+        cls["groups"] = [dict(row) for row in db.execute(
+            "SELECT id,name,color,score FROM groups WHERE class_id=? ORDER BY sort_order,id", (cid,),
+        )]
+        cls["students"] = [
+            {**dict(row), "score": student_totals.get(row["id"], 0)} for row in db.execute(
+                "SELECT id,name,group_id FROM students WHERE class_id=? ORDER BY sort_order,id", (cid,),
+            )
+        ]
+        months = sorted(
+            month for month in class_months.get(cid, set())
+            if re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", month) and 1900 <= int(month[:4]) <= 9998
+        )
+        for period in ["history", *months]:
+            stats = calculate_class(db, uid, cls, "history" if period == "history" else "month",
+                                    None if period == "history" else period, at, start_date)
+            keys = ("average", "lesson_count", "exact_ratio")
+            averages.setdefault(period, {})[cid] = {
+                **{key: stats[key] for key in keys},
+                "quality": {"can_compute": stats["quality"]["can_compute"]},
+                "groups": {
+                    group["group_id"]: {key: group[key] for key in keys}
+                    for group in stats["groups"] if not group["removed"]
+                },
+            }
+    return {"classes": classes, "month": cutoff_month, "monthly": monthly, "averages": averages,
+            "average_start_date": start_date}
+
+
 @app.route("/api/archives")
 @login_required
 def list_archives():
@@ -1693,17 +1766,28 @@ def get_archive(aid):
     row = get_db().execute("SELECT * FROM ranking_archives WHERE id=? AND owner_id=?", (aid, current_user()["id"])).fetchone()
     if not row:
         return jsonify({"error": "归档不存在"}), 404
-    return jsonify({"id": row["id"], "title": row["title"], "cutoff_at": archive_timestamp(row["cutoff_at"]),
-                    "classes": json.loads(row["snapshot"])})
+    result = {"id": row["id"], "title": row["title"], "cutoff_at": archive_timestamp(row["cutoff_at"]),
+              "classes": json.loads(row["snapshot"])}
+    if row["leaderboard_snapshot"]:
+        result["leaderboard"] = json.loads(row["leaderboard_snapshot"])
+    return jsonify(result)
 
 
 @app.route("/api/archives", methods=["POST"])
 @login_required
 def create_archive():
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        return jsonify({"error": "归档参数无效"}), 400
+    db = get_db()
+    uid = current_user()["id"]
+    db.execute("BEGIN IMMEDIATE")
     now = datetime.now(timezone.utc)
+    use_current = not data.get("cutoff_at")
     try:
-        chosen = datetime.fromisoformat(data["cutoff_at"].replace("Z", "+00:00")) if data.get("cutoff_at") else now
+        chosen = now if use_current else datetime.fromisoformat(data["cutoff_at"].replace("Z", "+00:00"))
         if chosen.tzinfo is None:
             chosen = chosen.replace(tzinfo=timezone(timedelta(hours=8)))
         chosen = chosen.astimezone(timezone.utc)
@@ -1718,19 +1802,25 @@ def create_archive():
     if not isinstance(title, str) or len(title.strip()) > 40:
         return jsonify({"error": "归档名称最多40个字"}), 400
     title = title.strip() or chosen.astimezone(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M:%S")
-    db = get_db()
-    uid = current_user()["id"]
-    db.execute("BEGIN IMMEDIATE")
     bound = db.execute("SELECT available_from FROM ranking_history_bounds WHERE owner_id=?", (uid,)).fetchone()
     if not bound or cutoff < bound[0]:
-        db.rollback()
         return jsonify({"error": "该时间尚无完整的积分历史，无法准确归档"}), 400
-    snapshot = rankings_at(db, uid, cutoff)
-    if not any(c["groups"] for c in snapshot):
-        db.rollback()
-        return jsonify({"error": "该时间没有可归档的小组积分"}), 400
-    cur = db.execute("INSERT INTO ranking_archives(owner_id,title,cutoff_at,snapshot) VALUES(?,?,?,?)",
-                     (uid, title, cutoff, json.dumps(snapshot, ensure_ascii=False)))
+    leaderboard = snapshot_archive_leaderboard(db, uid, chosen) if use_current else None
+    if leaderboard is not None:
+        snapshot = [{"name": cls["name"], "groups": [
+            {"name": group["name"], "score": group["score"]} for group in cls["groups"]
+        ]} for cls in leaderboard["classes"]]
+    else:
+        snapshot = rankings_at(db, uid, cutoff)
+    if not any(cls["groups"] for cls in snapshot) and not (
+        leaderboard and any(cls["students"] for cls in leaderboard["classes"])
+    ):
+        return jsonify({"error": "该时间没有可归档的积分排行"}), 400
+    cur = db.execute(
+        "INSERT INTO ranking_archives(owner_id,title,cutoff_at,snapshot,leaderboard_snapshot) VALUES(?,?,?,?,?)",
+        (uid, title, cutoff, json.dumps(snapshot, ensure_ascii=False),
+         json.dumps(leaderboard, ensure_ascii=False, separators=(",", ":")) if leaderboard is not None else None),
+    )
     db.commit()
     broadcast({"kind": "archives", "client": (data.get("client") or "")[:32]})
     return jsonify({"id": cur.lastrowid}), 201
