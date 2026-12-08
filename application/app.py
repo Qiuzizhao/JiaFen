@@ -8,6 +8,7 @@ import time
 import uuid
 import sys
 from collections import deque
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 
@@ -431,6 +432,16 @@ def init_db():
     init_app_settings(conn)
     init_lessons(conn)
     init_conduct(conn)
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS score_voice_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            created_at INTEGER NOT NULL,
+            payload TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_score_voice_owner ON score_voice_events(owner_id,id);
+        CREATE INDEX IF NOT EXISTS idx_score_voice_time ON score_voice_events(created_at);
+    """)
     conn.commit()
     conn.close()
 
@@ -439,6 +450,8 @@ def init_db():
 # 实时推送（SSE）：任一设备改动后，在线设备自动刷新
 # ---------------------------------------------------------------------------
 class EventBroker:
+    SCORE_REPLAY_SECONDS = 180
+
     def __init__(self):
         self._lock = threading.Lock()
         self._epoch = uuid.uuid4().hex
@@ -456,9 +469,10 @@ class EventBroker:
         match = re.fullmatch(r"([0-9a-f]{32}):([0-9]{1,18})", after or "")
         with self._lock:
             replay = []
-            if match and match[1] == self._epoch:
-                since = int(match[2])
-                cutoff = time.monotonic() - 60
+            if match:
+                # 重启前的编号无法和当前编号比较。旧连接可补播新进程已经收到的近期记分。
+                since = int(match[2]) if match[1] == self._epoch else 0
+                cutoff = time.monotonic() - self.SCORE_REPLAY_SECONDS
                 replay = [
                     msg for seq, at, owner, msg in self._recent_scores
                     if since < seq and at >= cutoff and owner == uid
@@ -498,6 +512,7 @@ class EventBroker:
 
 
 BROKER = EventBroker()
+SCORE_PUBLISH_LOCK = threading.Lock()
 
 def broadcast(payload=None):
     """推送变更给所有在线设备。
@@ -515,17 +530,64 @@ def broadcast(payload=None):
     BROKER.publish(data)
 
 
+def commit_score_event(db, owner_id, payload):
+    now = int(time.time())
+    speech = {key: payload[key] for key in (
+        "kind", "client", "group_id", "group_name", "student_name", "delta",
+    ) if key in payload}
+    row = db.execute(
+        "INSERT INTO score_voice_events(owner_id,created_at,payload) VALUES(?,?,?)",
+        (owner_id, now, json.dumps(speech, ensure_ascii=False)),
+    )
+    db.execute("DELETE FROM score_voice_events WHERE created_at<?", (now - EventBroker.SCORE_REPLAY_SECONDS,))
+    payload["voice_id"] = row.lastrowid
+    # 提交与推送保持同序，重连时才能安全地从已处理的最大编号继续。
+    with SCORE_PUBLISH_LOCK:
+        db.commit()
+        broadcast(payload)
+
+
+def durable_score_replay(uid, after):
+    with closing(sqlite3.connect(DB_PATH)) as db:
+        latest = db.execute(
+            "SELECT COALESCE(MAX(id),0) FROM score_voice_events WHERE owner_id=?", (uid,),
+        ).fetchone()[0]
+        if after == "latest":
+            return latest, []
+        if not re.fullmatch(r"[0-9]{1,18}", after):
+            return latest, []
+        since = int(after)
+        if latest < since:
+            # 所有近期事件可能已清理，保留旧游标以免回退。
+            return since, []
+        rows = db.execute(
+            "SELECT id,payload FROM score_voice_events WHERE owner_id=? AND id>? AND created_at>=? ORDER BY id",
+            (uid, since, int(time.time()) - EventBroker.SCORE_REPLAY_SECONDS),
+        ).fetchall()
+        return latest, [{"voice_id": event_id, **json.loads(payload)} for event_id, payload in rows]
+
+
 @app.route("/api/events")
 def stream():
     if not is_authenticated():
         return Response("unauthorized", status=401)
     uid = session.get("uid")
     after = request.headers.get("Last-Event-ID") or request.args.get("after")
+    voice_after = request.args.get("voice_after")
 
     def gen():
-        q, overflow, replay, connected = BROKER.subscribe(uid, after)
+        q = None
         try:
-            yield from replay
+            with SCORE_PUBLISH_LOCK:
+                q, overflow, replay, connected = BROKER.subscribe(uid, after if voice_after is None else None)
+                if voice_after is not None:
+                    latest, events = durable_score_replay(uid, voice_after)
+            if voice_after is None:
+                yield from replay
+            else:
+                for event in events:
+                    yield f"event: score_voice\ndata: {json.dumps(event, ensure_ascii=False)}\n\n"
+                yield f'event: voice_cursor\ndata: {{"voice_id": {latest}}}\n\n'
             yield connected
             while not overflow.is_set():
                 try:
@@ -537,7 +599,8 @@ def stream():
         except GeneratorExit:
             pass
         finally:
-            BROKER.unsubscribe(q)
+            if q is not None:
+                BROKER.unsubscribe(q)
 
     return Response(
         gen(),
@@ -1265,8 +1328,7 @@ def add_score():
         record_monthly_rewards(db, owned["owner_id"], now, [gid])
     group = db.execute("SELECT name, score FROM groups WHERE id=?", (gid,)).fetchone()
     new_score = group["score"]
-    db.commit()
-    broadcast({
+    commit_score_event(db, owned["owner_id"], {
         "kind": "score",
         "transaction_id": tid,
         "client": (data.get("client") or "")[:32],
@@ -1331,9 +1393,8 @@ def add_class_score(cid):
     scores = _group_scores(db, [gr["id"] for gr in groups])
     transaction_ids = {r["group_id"]: r["id"] for r in db.execute(
         "SELECT id,group_id FROM transactions WHERE batch_id=? AND class_id=?", (batch_id,cid))}
-    db.commit()
-    broadcast(
-        {
+    commit_score_event(
+        db, owned["owner_id"], {
             "kind": "class_score",
             "transaction_ids": transaction_ids,
             "client": (data.get("client") or "")[:32],

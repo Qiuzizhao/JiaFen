@@ -6,8 +6,16 @@ if (document.getElementById('jiafen-shell-safe-area')) {
 const PALETTE = ['#3b82f6','#10b981','#f59e0b','#ef4444','#8b5cf6','#06b6d4','#ec4899','#84cc16','#f97316','#14b8a6'];
 let colorIndex = 0;
 
-// 本设备的随机标识：服务端广播变更时带上它，用来忽略自己触发的回显
-const CLIENT_ID = Math.random().toString(36).slice(2, 10);
+// 页面重载后沿用标识，避免把重载前本页的记分当成其它设备的操作。
+const CLIENT_ID = (() => {
+  const id = Math.random().toString(36).slice(2, 10);
+  try {
+    const previous = history.state?.jiafenClientId;
+    if (performance.getEntriesByType('navigation')[0]?.type === 'reload' && previous) return previous;
+    history.replaceState({ ...history.state, jiafenClientId: id }, '');
+  } catch (_) {}
+  return id;
+})();
 let sessionVerified = false;
 let dataReady = false;
 let startupCheckingEnabled = true;
@@ -663,8 +671,14 @@ function showLogin() {
   sseConnected = false;
   if (es) es.close();
   es = null;
+  clearTimeout(sseRetry);
+  sseRetry = null;
   sseCursor = '';
+  lastSeq = 0;
+  handledSseEvents.clear();
   clearVoiceQueue();
+  try { sessionStorage.removeItem(scoreVoiceStorageKey()); } catch (_) {}
+  voiceCursor = null;
   state.authed = false;
   state.user = null;
   document.dispatchEvent(new Event('jiafen:lesson-session-ended'));
@@ -1317,7 +1331,7 @@ async function refresh() {
 // 切回本页/重新聚焦时对账一次，避免长时间不刷新造成状态漂移
 function reconcileIfStale() {
   if (!state.authed) return;
-  if (!sseConnected || Date.now() - lastSseAt > 45000) openSSE();
+  if ((!sseConnected && !sseRetry && Date.now() - lastSseAttemptAt > 2500) || sseIsStalled()) openSSE();
   // 手正在屏幕上操作时先别刷，否则重建会把「按下的那一次点击」吞掉
   if (Date.now() - lastInteractAt < 1500) return;
   if (Date.now() - lastRefreshAt > 20000) refresh();
@@ -1674,9 +1688,13 @@ async function saveProfile() {
 
 let es = null;
 let sseCursor = '';
+let voiceCursor = null;
 let lastSeq = 0;
 let lastSseAt = 0;
+let lastSseAttemptAt = 0;
+let sseRetry = null;
 let sseWatchdog = null;
+const handledSseEvents = new Set();
 let sseConnected = false;
 let pendingOps = 0;
 
@@ -1691,11 +1709,27 @@ function renderSyncStatus() {
   });
 }
 
+function rememberSseEvent(eventId) {
+  if (!eventId) return true;
+  if (handledSseEvents.has(eventId)) return false;
+  handledSseEvents.add(eventId);
+  if (handledSseEvents.size > 256) handledSseEvents.delete(handledSseEvents.values().next().value);
+  return true;
+}
+
+function sseIsStalled() {
+  return Date.now() - Math.max(lastSseAt, lastSseAttemptAt) > 35000;
+}
+
 function openSSE() {
+  clearTimeout(sseRetry);
+  sseRetry = null;
   if (es) es.close();
-  const source = new EventSource('/api/events' + (sseCursor ? '?after=' + encodeURIComponent(sseCursor) : ''));
+  lastSseAttemptAt = Date.now();
+  const query = new URLSearchParams({ voice_after: String(voiceCursor ?? 'latest') });
+  if (sseCursor) query.set('after', sseCursor);
+  const source = new EventSource('/api/events?' + query);
   es = source;
-  const handledEvents = new Set();
   const rememberCursor = (ev) => {
     if (ev.lastEventId) sseCursor = ev.lastEventId;
     lastSseAt = Date.now();
@@ -1716,17 +1750,14 @@ function openSSE() {
 
   source.addEventListener('update', (ev) => {
     if (source !== es) return;
+    let data;
+    try { data = JSON.parse(ev.data); } catch (_) { return; }
+    const eventId = ev.lastEventId || (typeof data.seq === 'number' ? data.seq + ':' + (data.time || '') : '');
+    if (!rememberSseEvent(eventId)) return;
     rememberCursor(ev);
-    let data = {};
-    try { data = JSON.parse(ev.data || '{}'); } catch (_) { data = {}; }
     let needsReconcile = false;
     if (typeof data.seq === 'number') {
-      // 全局序号也包含其他账号的操作；跳号时核对数据，但不能丢掉当前事件的播报。
-      // 时间与序号共同去重，服务重启后序号复用仍可正常处理。
-      const eventId = data.seq + ':' + (data.time || '');
-      if (handledEvents.has(eventId)) return;
-      handledEvents.add(eventId);
-      if (handledEvents.size > 128) handledEvents.delete(handledEvents.values().next().value);
+      // 全局序号还包含别的账号的改动。跳号只触发对账，当前事件仍照常处理。
       needsReconcile = !!lastSeq && (data.seq > lastSeq + 1 || data.seq < lastSeq);
       lastSeq = data.seq;
     }
@@ -1734,16 +1765,29 @@ function openSSE() {
     renderSyncStatus();
     handleRemoteUpdate(data);
     scheduleStartupSnapshot();
-    // 先处理当前事件（包括播报），再从服务器核对最终分数与历史。
     if (needsReconcile) refresh();
   });
 
   source.addEventListener('score_replay', (ev) => {
-    if (source !== es || ev.lastEventId === sseCursor) return;
-    rememberCursor(ev);
+    if (source !== es || !rememberSseEvent(ev.lastEventId)) return;
     let data;
     try { data = JSON.parse(ev.data); } catch (_) { return; }
+    rememberCursor(ev);
     if (data.client !== CLIENT_ID) announceRemoteScore(data);
+  });
+
+  source.addEventListener('score_voice', ev => {
+    if (source !== es) return;
+    receiveRemoteVoice(JSON.parse(ev.data));
+  });
+
+  source.addEventListener('voice_cursor', ev => {
+    if (source !== es) return;
+    const { voice_id: id } = JSON.parse(ev.data);
+    if (Number.isSafeInteger(id) && id >= (voiceCursor ?? 0)) {
+      voiceCursor = id;
+      saveScoreVoiceState();
+    }
   });
 
   source.addEventListener('ping', () => {
@@ -1755,22 +1799,25 @@ function openSSE() {
 
   source.onerror = () => {
     if (source !== es) return;
+    // 浏览器可能已读到事件编号，但尚未把事件交给页面。用页面处理到的编号重连。
+    source.close();
+    es = null;
     sseConnected = false;
     renderSyncStatus();
+    sseRetry = setTimeout(() => {
+      sseRetry = null;
+      if (state.authed && !es) openSSE();
+    }, 2000);
   };
 }
 
 function startSseWatchdog() {
   if (sseWatchdog) return;
-  lastSseAt = Date.now();
   sseWatchdog = setInterval(() => {
-    if (document.hidden || !state.authed) return;
-    // 服务端每 15 秒发一次 ping；超过 45 秒无任何消息视为连接卡死，重连并对账
-    if (Date.now() - lastSseAt > 45000) {
-      openSSE();
-      refresh();
-    }
-  }, 15000);
+    if (document.hidden || !state.authed || !sseIsStalled()) return;
+    openSSE();
+    refresh();
+  }, 5000);
 }
 
 // 只同步一个班的名单（别的设备加/改/删/排序时用），不重建记分板和历史
@@ -1791,20 +1838,34 @@ async function syncClassRoster(cid) {
 }
 
 // 其它设备的改动：能局部更新就局部更新，只有结构性变化才整页重新拉取
-function announceRemoteScore(data) {
+function announceRemoteScore(data, voiceId = null) {
   const name = data.kind === 'class_score'
     ? '全班'
     : (data.group_name || findGroup(data.group_id)?.name || '小组') + (data.student_name || '');
-  announceScore(name, data.delta);
+  announceScore(name, data.delta, voiceId);
+}
+
+function receiveRemoteVoice(data) {
+  const id = data.voice_id;
+  if (!Number.isSafeInteger(id)) {
+    if (data.client !== CLIENT_ID) announceRemoteScore(data);
+    return;
+  }
+  if (id <= (voiceCursor ?? 0)) return;
+  voiceCursor = id;
+  if (data.client !== CLIENT_ID) announceRemoteScore(data, id);
+  saveScoreVoiceState();
 }
 
 function handleRemoteUpdate(data) {
+  const fromThisPage = data.client && data.client === CLIENT_ID;
+  if (data.kind === 'score' || data.kind === 'class_score') receiveRemoteVoice(data);
   if (data.kind === 'settings') { invalidateAverageSettings(); return; }
   if (typeof document !== 'undefined') document.dispatchEvent(new CustomEvent('jiafen:lessons', { detail: data }));
   if (typeof scheduleMonthlyLeaderboardRefresh === 'function') scheduleMonthlyLeaderboardRefresh();
   if (data.kind === 'lessons') return;
-  if (state.rewardOpen && !(data.client && data.client === CLIENT_ID)) refreshRewards();
-  if (data.client && data.client === CLIENT_ID) return;   // 自己的改动已本地生效
+  if (state.rewardOpen && !fromThisPage) refreshRewards();
+  if (fromThisPage) return;   // 自己的改动已本地生效
   if (data.kind === 'archives') {
     document.dispatchEvent(new Event('jiafen:archives'));
     return;
@@ -1815,7 +1876,6 @@ function handleRemoteUpdate(data) {
     const cls = findClassOfGroup(data.group_id);
     if (Number.isInteger(data.student_id)) setPersonalScore(data.student_id, data.student_score);
     const groupName = data.group_name || g?.name || '';
-    announceRemoteScore(data);
     prependHistoryLocal({
       id: data.transaction_id || ('remote-' + Date.now() + '-' + data.group_id), delta: data.delta,
       reason: data.reason || '', created_at: data.at || localStamp(),
@@ -1829,7 +1889,6 @@ function handleRemoteUpdate(data) {
   if (data.kind === 'class_score' && Array.isArray(data.scores)) {
     setGroupScores(data.scores);
     if (data.student_scores?.length) setClassStudentScores(data.class_id, data.student_scores);
-    announceRemoteScore(data);
     const stamp = data.at || localStamp();
     const cls = state.classes.find(c => c.id === data.class_id);
     const entries = data.scores.map(s => {
@@ -1875,6 +1934,7 @@ async function bootstrap(currentClassId = null) {
   state.currentClassId = currentClassId ?? loadSel(state.user?.id);
   renderDashboard();
   renderSyncStatus();
+  restoreScoreVoiceState();
   openSSE();
   startSseWatchdog();
   void refresh();
@@ -1971,6 +2031,32 @@ let voiceOn = voiceStored === null ? true : voiceStored === '1';
 let voiceNeedsGesture = navigator.userActivation?.hasBeenActive === false;
 const voiceQueue = [];
 let activeVoice = null;
+let voiceResumeTimer = null;
+
+function scoreVoiceStorageKey() {
+  return `jiafen.scoreVoice.${state.user?.id}`;
+}
+
+function saveScoreVoiceState() {
+  if (!state.user || voiceCursor === null) return;
+  const jobs = voiceQueue.filter(job => job.voiceId);
+  if (activeVoice?.job.voiceId && !activeVoice.started) jobs.unshift(activeVoice.job);
+  try { sessionStorage.setItem(scoreVoiceStorageKey(), JSON.stringify({ cursor: voiceCursor, jobs })); } catch (_) {}
+}
+
+function restoreScoreVoiceState() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(scoreVoiceStorageKey()));
+    if (!Number.isSafeInteger(saved?.cursor) || saved.cursor < 0) return;
+    voiceCursor = saved.cursor;
+    if (voiceOn && Array.isArray(saved.jobs)) {
+      for (const job of saved.jobs) {
+        if (Number.isSafeInteger(job.voiceId) && typeof job.text === 'string') voiceQueue.push(job);
+      }
+      drainVoiceQueue();
+    }
+  } catch (_) {}
+}
 
 function voiceSupported() {
   return typeof speechSynthesis !== 'undefined' && typeof SpeechSynthesisUtterance !== 'undefined';
@@ -2009,8 +2095,8 @@ function pickVoice() {
 }
 
 function drainVoiceQueue() {
-  if (!voiceOn || voiceNeedsGesture || activeVoice || !voiceSupported()) return;
-  while (voiceQueue.length && Date.now() - voiceQueue[0].at > VOICE_MAX_AGE) voiceQueue.shift();
+  if (!voiceOn || voiceNeedsGesture || activeVoice || voiceResumeTimer !== null || !voiceSupported()) return;
+  while (voiceQueue.length && !voiceQueue[0].voiceId && Date.now() - voiceQueue[0].at > VOICE_MAX_AGE) voiceQueue.shift();
   if (!voiceQueue.length) return;
   const job = voiceQueue.shift();
   const u = new SpeechSynthesisUtterance(job.text);
@@ -2018,27 +2104,36 @@ function drainVoiceQueue() {
   const v = !job.retried && pickVoice();
   if (v) u.voice = v;
   u.rate = 1.1;
-  const playback = { timer: null };
+  const playback = { timer: null, job, started: false };
   activeVoice = playback;
-  let started = false;
   const finish = (error, cancel = false) => {
     if (activeVoice !== playback) return;
     clearTimeout(playback.timer);
     activeVoice = null;
     if (cancel) speechSynthesis.cancel();
-    if (error === 'not-allowed' && !started) {
+    if (error === 'not-allowed' && !playback.started) {
       voiceNeedsGesture = true;
       voiceQueue.unshift(job);
       renderVoiceButtons();
-    } else if (error && !started && !job.retried && !['canceled', 'interrupted'].includes(error)) {
+    } else if (error && !playback.started && !job.retried) {
       job.retried = true;
       voiceQueue.unshift(job);
     }
-    drainVoiceQueue();
+    if (job.voiceId) saveScoreVoiceState();
+    if ((cancel || error === 'canceled' || error === 'interrupted') && voiceQueue.length) {
+      // 等浏览器退出取消状态，再提交新一句，避免下一句一起被取消。
+      voiceResumeTimer = setTimeout(() => {
+        voiceResumeTimer = null;
+        drainVoiceQueue();
+      }, 0);
+    } else {
+      drainVoiceQueue();
+    }
   };
   u.onstart = () => {
     if (activeVoice !== playback) return;
-    started = true;
+    playback.started = true;
+    if (job.voiceId) saveScoreVoiceState();
     clearTimeout(playback.timer);
     playback.timer = setTimeout(() => finish('timeout', true), 12000);
   };
@@ -2051,15 +2146,17 @@ function drainVoiceQueue() {
   } catch (_) { finish('synthesis-failed', true); }
 }
 
-function speak(text) {
+function speak(text, voiceId = null) {
   if (!voiceOn || !voiceSupported()) return;
-  if (voiceQueue.length >= 24) voiceQueue.shift();
-  voiceQueue.push({ text, at: Date.now(), retried: false });
+  if (!voiceId && voiceQueue.length >= 24) return;
+  voiceQueue.push({ text, voiceId, at: Date.now(), retried: false });
   drainVoiceQueue();
 }
 
 function clearVoiceQueue() {
   voiceQueue.length = 0;
+  clearTimeout(voiceResumeTimer);
+  voiceResumeTimer = null;
   if (!activeVoice) return;
   clearTimeout(activeVoice.timer);
   activeVoice = null;
@@ -2086,9 +2183,9 @@ function toggleVoice() {
 }
 
 // label 可以是小组、学生所在组和姓名，或「全班」。每次记分单独播报。
-function announceScore(label, delta) {
+function announceScore(label, delta, voiceId = null) {
   if (!voiceOn || !voiceSupported() || !delta) return;
-  speak(label + (delta > 0 ? '加' : '扣') + cnNum(delta) + '分');
+  speak(label + (delta > 0 ? '加' : '扣') + cnNum(delta) + '分', voiceId);
 }
 
 function renderVoiceButtons() {
@@ -2110,8 +2207,10 @@ function setVoiceOn(on) {
   const was = voiceOn;
   voiceOn = !!on;
   localStorage.setItem(VOICE_KEY, voiceOn ? '1' : '0');
-  if (!voiceOn) clearVoiceQueue();
-  else voiceNeedsGesture = false;
+  if (!voiceOn) {
+    clearVoiceQueue();
+    saveScoreVoiceState();
+  } else voiceNeedsGesture = false;
   renderVoiceButtons();
   // 打开时念一句试听，方便当场确认音量和音色
   if (voiceOn && !was) speak('语音播报已开启');

@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import json
 from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -52,6 +53,40 @@ class StudentScoresTests(unittest.TestCase):
 
     def personal_history(self):
         return self.client.get(f"/api/students/{self.student}/score-history").json
+
+    def test_pending_score_voice_replays_from_sqlite_after_broker_restart(self):
+        def read_replay(after):
+            response = self.client.get(f"/api/events?voice_after={after}", buffered=False)
+            try:
+                frames = []
+                for frame in response.response:
+                    lines = frame.decode().splitlines()
+                    if lines[0].startswith("id: "):
+                        break
+                    frames.append((lines[0], json.loads(lines[1].removeprefix("data: "))))
+                return frames
+            finally:
+                response.close()
+
+        self.score(2)
+        [(event, cursor)] = read_replay("latest")
+        self.assertEqual(event, "event: voice_cursor")
+        self.score(1, student_id=self.student, client="phone")
+        response = self.client.post(f"/api/classes/{self.cid}/score", json={"delta": -2, "client": "phone"})
+        self.assertEqual(response.status_code, 200)
+
+        with patch.object(module, "BROKER", module.EventBroker()):
+            [(personal_event, personal), (class_event, whole_class), (cursor_event, latest)] = read_replay(cursor["voice_id"])
+            self.assertEqual((personal_event, class_event, cursor_event), (
+                "event: score_voice", "event: score_voice", "event: voice_cursor",
+            ))
+            self.assertLess(personal["voice_id"], whole_class["voice_id"])
+            self.assertEqual((personal["student_name"], personal["delta"]), ("学生甲", 1))
+            self.assertEqual((whole_class["kind"], whole_class["delta"]), ("class_score", -2))
+            self.assertEqual(latest["voice_id"], whole_class["voice_id"])
+            self.assertEqual(read_replay(latest["voice_id"]), [("event: voice_cursor", latest)])
+            with patch.object(module.time, "time", return_value=module.time.time() + 181):
+                self.assertEqual(read_replay(cursor["voice_id"]), [("event: voice_cursor", latest)])
 
     def test_personal_score_counts_once_for_group_and_can_be_undone(self):
         self.score(5)
