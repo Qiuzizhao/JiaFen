@@ -2,7 +2,7 @@ import importlib.util
 import sqlite3
 import unittest
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -70,16 +70,29 @@ class ArchiveTests(unittest.TestCase):
             session["uid"] = other
         self.assertEqual(self.client.get(path).status_code, 404)
 
-    def test_explicit_historical_cutoff_and_legacy_migration_preserve_group_only_archives(self):
-        historical = self.post("/api/archives", {"cutoff_at": datetime.now(timezone.utc).isoformat()}, 201)["id"]
+    def test_historical_and_legacy_archives_recover_rankings_without_changing_frozen_totals(self):
+        self.post("/api/score", {"group_id": self.gid, "student_id": self.sid, "delta": 6})
+        historical = self.post("/api/archives", {
+            "cutoff_at": datetime.now(timezone.utc).isoformat(),
+        }, 201)["id"]
         path = f"/api/archives/{historical}"
         archived = self.client.get(path).json
-        self.assertNotIn("leaderboard", archived)
-        self.assertEqual(archived["classes"], [{"name": "甲班", "groups": [{"name": "第一组", "score": 0}]}])
+        self.assertTrue(archived["leaderboard"]["reconstructed"])
+        self.assertEqual(archived["classes"], [{"name": "甲班", "groups": [{"name": "第一组", "score": 6}]}])
+        self.assertEqual(archived["leaderboard"]["classes"][0]["students"][0]["score"], 6)
+        self.assertIn("history", archived["leaderboard"]["averages"])
         with closing(sqlite3.connect(self.path)) as db:
             db.execute("ALTER TABLE ranking_archives DROP COLUMN leaderboard_snapshot")
         module.init_db()
         module.init_db()
-        self.assertEqual(self.client.get(path).json, archived)
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("UPDATE monthly_score_entries SET voided_at=?", (
+                (module.beijing_now() + timedelta(seconds=1)).strftime("%Y-%m-%d %H:%M:%S"),
+            ))
+        recovered = self.client.get(path).json
+        self.assertEqual(recovered["classes"], archived["classes"])
+        board = recovered["leaderboard"]
+        self.assertEqual(board["monthly"][board["month"]]["groups"][str(self.gid)], 6)
+        self.assertTrue(board["reconstructed"])
         current = self.post("/api/archives", {}, 201)["id"]
-        self.assertIn("leaderboard", self.client.get(f"/api/archives/{current}").json)
+        self.assertFalse(self.client.get(f"/api/archives/{current}").json["leaderboard"]["reconstructed"])

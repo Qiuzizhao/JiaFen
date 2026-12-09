@@ -1,5 +1,5 @@
 (() => {
-  const archiveState = { list: [], selectedId: null, availableFrom: null, data: null, mode: 'class', personalMode: 'class', subject: 'groups', period: 'history', metric: 'total', month: '', classIndex: 0, request: 0, listRequest: 0, session: 0, saving: false };
+  const archiveState = { list: [], selectedId: null, availableFrom: null, data: null, mode: 'class', personalMode: 'class', subject: 'groups', period: 'current', metric: 'total', month: '', classIndex: 0, request: 0, listRequest: 0, session: 0, saving: false };
   const beijingParts = value => {
     const parts = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(value));
     return Object.fromEntries(parts.map(p => [p.type, p.value]));
@@ -98,16 +98,19 @@
     const metricCaption = average ? '课均积分' : personal ? '个人积分' : '小组积分';
 
     $('#archives-detail').innerHTML = `
-      <h4 class="archive-detail-title">${esc(data.title)}</h4>
+      <div class="panel-head leaderboard-heading">
+        <h4 class="archive-detail-title">${esc(data.title)}</h4>
+        ${snapshot ? `<div class="lb-month-control"><input type="month" id="archive-rank-month" aria-label="归档排行榜月份" min="1900-01" max="${esc(snapshot.month)}" value="${esc(month)}" ${historical ? 'disabled' : ''}></div>` : ''}
+      </div>
       <p class="archive-cutoff-label">截止 ${esc(displayTime(data.cutoff_at))}（北京时间）</p>
+      ${snapshot?.reconstructed ? '<p class="archive-cutoff-label">小组累计分取自归档。月度、个人和课均依据留存记录恢复，个人名单、课堂状态和课均起始日期可能与当时不同。</p>' : ''}
       ${snapshot ? `<div class="lb-toggle" role="group" aria-label="排行榜对象">
         ${choices('subject', [['groups', '小组榜'], ['personal', '个人榜']], archiveState.subject)}
       </div>
       <div class="lb-period-controls">
         <div class="lb-toggle" role="group" aria-label="排行榜时间">
-          ${choices('period', [['month', '月度'], ['history', '历史']], archiveState.period)}
+          ${choices('period', [['current', '当月'], ['history', '历史']], archiveState.period)}
         </div>
-        ${historical ? '' : `<input type="month" id="archive-rank-month" aria-label="归档排行榜月份" min="1900-01" max="${esc(snapshot.month)}" value="${esc(month)}">`}
         ${personal ? '' : `<div class="lb-toggle" role="group" aria-label="排行榜指标">
           ${choices('metric', [['total', '总分'], ['average', '课均']], archiveState.metric)}
         </div>`}
@@ -117,7 +120,9 @@
       </div>
       ${mode === 'class' ? `<nav class="reward-class-nav archive-class-nav" aria-label="选择班级">${classes.map((c,i) => `<button type="button" class="reward-class-chip ${i === archiveState.classIndex ? 'on' : ''}" data-archive-class="${i}" aria-pressed="${i === archiveState.classIndex}">${esc(c.name)}</button>`).join('')}</nav>` : ''}
       ${snapshot ? `<p class="archive-cutoff-label">${periodCaption} · ${metricCaption}${average && snapshot.average_start_date ? ' · 起始日期 ' + esc(snapshot.average_start_date) : ''}</p>` : ''}
-      <div class="leaderboard archive-rank-list" role="region" aria-label="归档排行榜结果">${archiveRankRows(items, personal, average)}</div>`;
+      <div class="leaderboard archive-rank-list" role="region" aria-label="归档排行榜结果">${personal && snapshot.reconstructed && !items.length
+        ? '<div class="empty">没有可恢复的个人榜记录</div>'
+        : archiveRankRows(items, personal, average)}</div>`;
   }
   const archiveIcon = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 7.5h18v12a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 19.5v-12Z" fill="currentColor" opacity=".12"/><path d="M3 7.5h18v12a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 19.5v-12ZM2 3h20v4.5H2V3Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M9 12h6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
   function renderArchiveList() {
@@ -144,6 +149,7 @@
       if (version !== archiveState.request) return;
       archiveState.data = data;
       if (!sameArchive) {
+        archiveState.period = 'current';
         archiveState.month = data.leaderboard?.month ?? '';
         const matchingClass = data.leaderboard?.classes.findIndex(cls => cls.id === state.currentClassId) ?? -1;
         archiveState.classIndex = Math.max(0, matchingClass);
@@ -219,7 +225,10 @@
       else archiveState.mode = archiveMode;
     } else if (archiveClass !== undefined) archiveState.classIndex = Number(archiveClass);
     else if (archiveSubject) archiveState.subject = archiveSubject;
-    else if (archivePeriod) archiveState.period = archivePeriod;
+    else if (archivePeriod) {
+      archiveState.period = archivePeriod;
+      if (archivePeriod === 'current') archiveState.month = archiveState.data.leaderboard.month;
+    }
     else if (archiveMetric) archiveState.metric = archiveMetric;
     else return;
     const selector = Array.from(button.attributes).find(attr => attr.name.startsWith('data-archive-'));
@@ -233,6 +242,7 @@
       return;
     }
     archiveState.month = event.target.value;
+    archiveState.period = archiveState.month === archiveState.data.leaderboard.month ? 'current' : 'month';
     renderRanking();
     $('#archive-rank-month').focus({ preventScroll: true });
   });
@@ -241,7 +251,7 @@
     const historical = $('#archive-select-cutoff').checked;
     $('#archive-cutoff-row').classList.toggle('hidden', !historical);
     $('#archive-cutoff').disabled = !historical;
-    $('#archive-mode-note').textContent = historical ? '指定过去时刻仅保存小组累计积分。' : '保存当前小组榜、个人榜、月度积分和课均积分。';
+    $('#archive-mode-note').textContent = historical ? '按截止时间保存小组累计分，其他榜单依据留存记录恢复。' : '保存当前小组榜、个人榜、月度积分和课均积分。';
   }
   $('#archives-new').addEventListener('click', () => {
     $('#archive-name').value = '';

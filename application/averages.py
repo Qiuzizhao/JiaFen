@@ -35,14 +35,14 @@ def period_bounds(period, month, now):
     return start, min(end, cutoff), month
 
 
-def calculate_class(db, uid, cls, period, month, now, start_date=None):
+def calculate_class(db, uid, cls, period, month, now, start_date=None, *, archive_roster=None):
     start, end, month = period_bounds(period, month, now)
     configured_start = start_date + ' 00:00:00' if start_date else None
     if configured_start:
         start = max(start or configured_start, configured_start)
     lower = start or "0001-01-01 00:00:00"
     cid = cls["id"]
-    roster = [dict(r) for r in db.execute(
+    roster = archive_roster if archive_roster is not None else [dict(r) for r in db.execute(
         "SELECT id,name,sort_order FROM groups WHERE class_id=? ORDER BY sort_order,id", (cid,))]
     rows = [dict(r) for r in db.execute(
         "SELECT m.*,le.lesson_id,l.start_at AS lesson_start,l.end_at AS lesson_end,"

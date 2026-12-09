@@ -1739,23 +1739,38 @@ def rankings_at(db, owner_id, cutoff):
         "AND h.active=1 ORDER BY h.sort_order,h.group_id",
         (owner_id, cutoff, cutoff),
     ).fetchall()
-    return [{"name": c["name"], "groups": [{"name": g["name"], "score": g["score"]}
-             for g in groups if g["class_id"] == c["class_id"]]} for c in classes]
+    by_class = {}
+    for group in groups:
+        by_class.setdefault(group["class_id"], []).append({
+            "id": group["group_id"], "name": group["name"], "score": group["score"],
+        })
+    return [{"id": cls["class_id"], "name": cls["name"], "groups": by_class.get(cls["class_id"], [])}
+            for cls in classes]
 
 
-def snapshot_archive_leaderboard(db, uid, at):
-    """Snapshot the live ranking inputs inside the same transaction as the archive."""
+def archive_group_totals(classes):
+    return [{"name": cls["name"], "groups": [
+        {"name": group["name"], "score": group["score"]} for group in cls["groups"]
+    ]} for cls in classes]
+
+
+def snapshot_archive_leaderboard(db, uid, at, historical_classes=None):
     local = at.astimezone(timezone(timedelta(hours=8)))
     end = local.strftime("%Y-%m-%d %H:%M:%S.%f")
+    utc_end = at.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")
     cutoff_month = local.strftime("%Y-%m")
-    classes = [dict(row) for row in db.execute("SELECT id,name FROM classes WHERE owner_id=? ORDER BY id", (uid,))]
+    reconstructed = historical_classes is not None
+    classes = historical_classes if reconstructed else [
+        dict(row) for row in db.execute("SELECT id,name FROM classes WHERE owner_id=? ORDER BY id", (uid,))
+    ]
     monthly = {}
     student_totals = {}
     class_months = {}
     group_rows = db.execute(
         "SELECT class_id,group_id,substr(occurred_at,1,7) AS month,SUM(delta) AS score "
-        "FROM monthly_score_entries WHERE owner_id=? AND voided_at IS NULL AND occurred_at<? "
-        "GROUP BY class_id,group_id,month", (uid, end),
+        "FROM monthly_score_entries WHERE owner_id=? AND occurred_at<? "
+        "AND (voided_at IS NULL OR (? AND voided_at>=?)) "
+        "GROUP BY class_id,group_id,month", (uid, end, reconstructed, end),
     )
     for row in group_rows:
         month = row["month"]
@@ -1766,8 +1781,9 @@ def snapshot_archive_leaderboard(db, uid, at):
     for row in db.execute(
         "SELECT s.id,substr(e.created_at,1,7) AS month,SUM(e.delta) AS score "
         "FROM student_score_entries e JOIN students s ON s.id=e.student_id AND s.class_id=e.class_id "
-        "JOIN classes c ON c.id=s.class_id WHERE c.owner_id=? AND e.created_at<? GROUP BY s.id,month",
-        (uid, end),
+        "JOIN classes c ON c.id=s.class_id WHERE c.owner_id=? AND e.created_at<? "
+        "AND (NOT ? OR s.created_at<=datetime(?, 'localtime')) GROUP BY s.id,month",
+        (uid, end, reconstructed, utc_end),
     ):
         sid, month, score = row
         monthly.setdefault(month, {"groups": {}, "students": {}})["students"][sid] = score
@@ -1781,21 +1797,25 @@ def snapshot_archive_leaderboard(db, uid, at):
     averages = {}
     for cls in classes:
         cid = cls["id"]
-        cls["groups"] = [dict(row) for row in db.execute(
-            "SELECT id,name,color,score FROM groups WHERE class_id=? ORDER BY sort_order,id", (cid,),
-        )]
+        if not reconstructed:
+            cls["groups"] = [dict(row) for row in db.execute(
+                "SELECT id,name,color,score FROM groups WHERE class_id=? ORDER BY sort_order,id", (cid,),
+            )]
         cls["students"] = [
             {**dict(row), "score": student_totals.get(row["id"], 0)} for row in db.execute(
-                "SELECT id,name,group_id FROM students WHERE class_id=? ORDER BY sort_order,id", (cid,),
+                "SELECT id,name,group_id FROM students WHERE class_id=? "
+                "AND (NOT ? OR created_at<=datetime(?, 'localtime')) ORDER BY sort_order,id",
+                (cid, reconstructed, utc_end),
             )
         ]
         months = sorted(
             month for month in class_months.get(cid, set())
-            if re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", month) and 1900 <= int(month[:4]) <= 9998
+            if valid_month(month) and 1900 <= int(month[:4]) <= 9998
         )
         for period in ["history", *months]:
             stats = calculate_class(db, uid, cls, "history" if period == "history" else "month",
-                                    None if period == "history" else period, at, start_date)
+                                    None if period == "history" else period, at, start_date,
+                                    archive_roster=cls["groups"] if reconstructed else None)
             keys = ("average", "lesson_count", "exact_ratio")
             averages.setdefault(period, {})[cid] = {
                 **{key: stats[key] for key in keys},
@@ -1806,7 +1826,7 @@ def snapshot_archive_leaderboard(db, uid, at):
                 },
             }
     return {"classes": classes, "month": cutoff_month, "monthly": monthly, "averages": averages,
-            "average_start_date": start_date}
+            "average_start_date": start_date, "reconstructed": reconstructed}
 
 
 @app.route("/api/archives")
@@ -1824,13 +1844,21 @@ def list_archives():
 @app.route("/api/archives/<int:aid>")
 @login_required
 def get_archive(aid):
-    row = get_db().execute("SELECT * FROM ranking_archives WHERE id=? AND owner_id=?", (aid, current_user()["id"])).fetchone()
+    db = get_db()
+    uid = current_user()["id"]
+    db.execute("BEGIN")
+    row = db.execute("SELECT * FROM ranking_archives WHERE id=? AND owner_id=?", (aid, uid)).fetchone()
     if not row:
         return jsonify({"error": "归档不存在"}), 404
     result = {"id": row["id"], "title": row["title"], "cutoff_at": archive_timestamp(row["cutoff_at"]),
               "classes": json.loads(row["snapshot"])}
     if row["leaderboard_snapshot"]:
         result["leaderboard"] = json.loads(row["leaderboard_snapshot"])
+    else:
+        classes = rankings_at(db, uid, row["cutoff_at"])
+        if classes and archive_group_totals(classes) == result["classes"]:
+            at = datetime.fromisoformat(row["cutoff_at"]).replace(tzinfo=timezone.utc)
+            result["leaderboard"] = snapshot_archive_leaderboard(db, uid, at, classes)
     return jsonify(result)
 
 
@@ -1866,21 +1894,15 @@ def create_archive():
     bound = db.execute("SELECT available_from FROM ranking_history_bounds WHERE owner_id=?", (uid,)).fetchone()
     if not bound or cutoff < bound[0]:
         return jsonify({"error": "该时间尚无完整的积分历史，无法准确归档"}), 400
-    leaderboard = snapshot_archive_leaderboard(db, uid, chosen) if use_current else None
-    if leaderboard is not None:
-        snapshot = [{"name": cls["name"], "groups": [
-            {"name": group["name"], "score": group["score"]} for group in cls["groups"]
-        ]} for cls in leaderboard["classes"]]
-    else:
-        snapshot = rankings_at(db, uid, cutoff)
-    if not any(cls["groups"] for cls in snapshot) and not (
-        leaderboard and any(cls["students"] for cls in leaderboard["classes"])
-    ):
+    historical_classes = None if use_current else rankings_at(db, uid, cutoff)
+    leaderboard = snapshot_archive_leaderboard(db, uid, chosen, historical_classes)
+    snapshot = archive_group_totals(leaderboard["classes"])
+    if not any(cls["groups"] or cls["students"] for cls in leaderboard["classes"]):
         return jsonify({"error": "该时间没有可归档的积分排行"}), 400
     cur = db.execute(
         "INSERT INTO ranking_archives(owner_id,title,cutoff_at,snapshot,leaderboard_snapshot) VALUES(?,?,?,?,?)",
         (uid, title, cutoff, json.dumps(snapshot, ensure_ascii=False),
-         json.dumps(leaderboard, ensure_ascii=False, separators=(",", ":")) if leaderboard is not None else None),
+         json.dumps(leaderboard, ensure_ascii=False, separators=(",", ":"))),
     )
     db.commit()
     broadcast({"kind": "archives", "client": (data.get("client") or "")[:32]})
