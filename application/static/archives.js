@@ -1,5 +1,5 @@
 (() => {
-  const archiveState = { list: [], selectedId: null, availableFrom: null, data: null, mode: 'class', personalMode: 'class', subject: 'groups', period: 'current', metric: 'total', month: '', classIndex: 0, request: 0, listRequest: 0, session: 0, saving: false };
+  const archiveState = { list: [], selectedId: null, availableFrom: null, data: null, mode: 'class', personalMode: 'class', subject: 'groups', period: 'current', metric: 'total', month: '', classIndex: 0, preferredClass: null, request: 0, listRequest: 0, session: 0, saving: false };
   const beijingParts = value => {
     const parts = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(value));
     return Object.fromEntries(parts.map(p => [p.type, p.value]));
@@ -132,6 +132,31 @@
         <span class="archive-tile-info"><span class="archive-tile-name">${esc(a.title)}</span><span class="archive-tile-time">${esc(displayTime(a.cutoff_at).slice(0,16))}</span></span>
       </button>`).join('') : '<div class="empty">暂无归档</div>';
   }
+  function selectArchiveClass(classes, index) {
+    archiveState.classIndex = index;
+    const cls = classes[index];
+    if (cls) archiveState.preferredClass = { id: cls.id, name: cls.name };
+  }
+
+  function restoreArchiveClass(classes) {
+    const preferred = archiveState.preferredClass;
+    if (!preferred) {
+      const initial = classes.findIndex(cls => cls.id != null && cls.id === state.currentClassId);
+      selectArchiveClass(classes, Math.max(0, initial));
+      return;
+    }
+    let index = classes.findIndex(cls => cls.id != null && cls.id === preferred.id);
+    // 仅在旧归档缺少 ID 时按唯一班名匹配。
+    if (index < 0 && (preferred.id == null || classes.every(cls => cls.id == null))) {
+      const matches = classes.filter(cls => cls.name === preferred.name);
+      if (matches.length === 1) index = classes.indexOf(matches[0]);
+    }
+    // 缺班时临时展示首班，切回有该班的归档时继续沿用原选择。
+    if (index < 0) archiveState.classIndex = 0;
+    else if (classes[index].id == null) archiveState.classIndex = index;
+    else selectArchiveClass(classes, index);
+  }
+
   async function loadArchive(id) {
     const sameArchive = String(archiveState.data?.id) === String(id);
     archiveState.selectedId = id;
@@ -151,10 +176,8 @@
       if (!sameArchive) {
         archiveState.period = 'current';
         archiveState.month = data.leaderboard?.month ?? '';
-        const matchingClass = data.leaderboard?.classes.findIndex(cls => cls.id === state.currentClassId) ?? -1;
-        archiveState.classIndex = Math.max(0, matchingClass);
       }
-      archiveState.classIndex = Math.min(archiveState.classIndex, Math.max(0, data.classes.length - 1));
+      restoreArchiveClass(data.leaderboard?.classes ?? data.classes);
       renderRanking();
     } catch (e) {
       if (version !== archiveState.request) return;
@@ -186,6 +209,7 @@
     archiveState.list = [];
     archiveState.data = null;
     archiveState.selectedId = null;
+    archiveState.preferredClass = null;
     archiveState.availableFrom = null;
     $('#archive-create-modal').classList.add('hidden');
     $('#archive-create-save').disabled = false;
@@ -202,6 +226,7 @@
     if (typeof closeBoardMoreMenu === 'function') closeBoardMoreMenu();
     if (!$('#archives-modal').classList.contains('hidden')) { closeArchives(); return; }
     if (typeof switchWorkspaceView === 'function' && !switchWorkspaceView('archives')) return;
+    archiveState.preferredClass = null;
     $('#archives-modal').classList.remove('hidden');
     $('#archives-error').textContent = '';
     $('#archives-detail').innerHTML = '<div class="empty">加载中…</div>';
@@ -223,8 +248,10 @@
     if (archiveMode) {
       if (archiveState.data.leaderboard && archiveState.subject === 'personal') archiveState.personalMode = archiveMode;
       else archiveState.mode = archiveMode;
-    } else if (archiveClass !== undefined) archiveState.classIndex = Number(archiveClass);
-    else if (archiveSubject) archiveState.subject = archiveSubject;
+    } else if (archiveClass !== undefined) {
+      const data = archiveState.data;
+      selectArchiveClass(data.leaderboard?.classes ?? data.classes, Number(archiveClass));
+    } else if (archiveSubject) archiveState.subject = archiveSubject;
     else if (archivePeriod) {
       archiveState.period = archivePeriod;
       if (archivePeriod === 'current') archiveState.month = archiveState.data.leaderboard.month;

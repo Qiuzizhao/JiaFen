@@ -31,6 +31,7 @@ test('归档按月查看个人榜、课均和历史小组榜', async () => {
       assert.equal(result.status(), status, await result.text());
       return result.json();
     }
+    await post('/api/archives', { title: '缺少验证班' }, 201);
     const cls = await post('/api/classes', { name: '归档验证班' });
     const group = await post(`/api/classes/${cls.id}/groups`, { name: '验证组' });
     const student = await post(`/api/classes/${cls.id}/students`, { name: '个人榜同学', group_id: group.id });
@@ -86,6 +87,31 @@ test('归档按月查看个人榜、课均和历史小组榜', async () => {
     await detail.getByRole('button', { name: '总分' }).click();
     await detail.getByRole('button', { name: '全校' }).click();
     await names.getByText('归档验证班 · 验证组').waitFor();
+    await detail.getByRole('button', { name: '全班', exact: true }).click();
+    const selectedClass = detail.locator('[data-archive-class][aria-pressed="true"]');
+    const boardClass = await page.evaluate(() => state.currentClassId);
+    assert.notEqual(boardClass, cls.id);
+    assert.equal(await selectedClass.textContent(), '归档验证班');
+    async function switchArchive(title, expectedClass) {
+      await page.locator('#archives-list .archive-tile').filter({ hasText: title }).click();
+      await detail.getByRole('heading', { name: title, exact: true }).waitFor();
+      assert.equal(await selectedClass.textContent(), expectedClass);
+    }
+    await switchArchive('完整榜单', '归档验证班');
+    await switchArchive('缺少验证班', 'A班');
+    await switchArchive('指定时刻', '归档验证班');
+    assert.equal(await page.evaluate(() => state.currentClassId), boardClass);
+
+    // 删除前面的班级，让同一个班在新归档里的位置发生变化。
+    assert.ok((await page.request.delete(url + '/api/classes/2')).ok());
+    await page.click('#archives-new');
+    await page.fill('#archive-name', '调整后');
+    await page.click('#archive-create-save');
+    await detail.getByRole('heading', { name: '调整后' }).waitFor();
+    assert.equal(await selectedClass.textContent(), '归档验证班');
+    assert.equal(await selectedClass.getAttribute('data-archive-class'), '1');
+    await switchArchive('完整榜单', '归档验证班');
+    assert.equal(await selectedClass.getAttribute('data-archive-class'), '2');
     assert.deepEqual(errors, []);
   } finally {
     await browser?.close();
