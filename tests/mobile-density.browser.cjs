@@ -1,0 +1,81 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const path = require('node:path');
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+
+test('手机密度、窄屏和横屏安全区变化时，导航与记分按钮不重叠，选班保持不变', async () => {
+  const port = process.env.DENSITY_TEST_PORT || '5073';
+  const url = `http://127.0.0.1:${port}`;
+  const server = spawn(process.env.TEST_PYTHON || 'python3', [path.join(__dirname, 'monthly_server.py')], {
+    env: { ...process.env, MONTHLY_TEST_PORT: port }, stdio: 'pipe',
+  });
+  let browser, stderr = '';
+  server.stderr.on('data', data => { stderr += data; });
+  try {
+    let ready = false;
+    for (let i = 0; i < 100; i++) {
+      try { if ((await fetch(url)).ok) { ready = true; break; } } catch {}
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    assert.ok(ready, stderr);
+    browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_PATH });
+    const page = await browser.newPage({ isMobile: true, hasTouch: true });
+    page.setDefaultTimeout(8000);
+    await page.request.get(url + '/api/me');
+    for (let i = 3; i <= 6; i++) {
+      const result = await page.request.post(url + '/api/classes/1/groups', { data: { name: '第' + i + '组' } });
+      assert.ok(result.ok());
+    }
+    await page.addInitScript(() => localStorage.setItem('jiafen.currentClassId', '1'));
+    await page.goto(url);
+    await page.waitForSelector('.group-card');
+    const device = await page.context().newCDPSession(page);
+    async function measure(width, height, dpr, inset = 0) {
+      await device.send('Emulation.setDeviceMetricsOverride', {
+        width, height, mobile: true, deviceScaleFactor: dpr,
+      });
+      await device.send('Emulation.setSafeAreaInsetsOverride', { insets: { left: inset, right: inset } });
+      const layout = await page.evaluate(() => {
+        // 播报等待授权时按钮文字最长。
+        voiceNeedsGesture = voiceOn = true;
+        renderVoiceButtons();
+        const rect = selector => document.querySelector(selector).getBoundingClientRect();
+        const first = rect('.group-card');
+        const button = rect('.compact-quick .qbtn');
+        return {
+          width: document.documentElement.scrollWidth, dpr: devicePixelRatio,
+          left: rect('#board').left, right: rect('#board').right,
+          overlap: rect('#sync-status').right > rect('.actions').left,
+          columns: [...document.querySelectorAll('.group-card')].filter(el => el.getBoundingClientRect().top === first.top).length,
+          top: first.top, tapWidth: button.width, tapHeight: button.height,
+        };
+      });
+      assert.equal(layout.dpr, dpr);
+      assert.equal(layout.width, width);
+      assert.equal(layout.overlap, false);
+      assert.ok(layout.left >= inset && layout.right <= width - inset);
+      assert.ok(layout.tapWidth >= 36 && layout.tapHeight >= 44);
+      assert.equal(await page.inputValue('#mobile-class-select'), '1');
+      return layout;
+    }
+    assert.equal((await measure(280, 560, 3.5)).columns, 2);
+    const normal = await measure(360, 800, 1);
+    for (const dpr of [2, 2.625, 3, 4]) {
+      assert.deepEqual(await measure(360, 800, dpr), { ...normal, dpr });
+    }
+    const landscape = await measure(812, 375, 3, 44);
+    assert.equal(landscape.columns, 4);
+    assert.ok(landscape.top < 120);
+    await page.tap('#btn-classes');
+    await page.waitForSelector('.sidebar.open');
+    await measure(390, 844, 3);
+    await page.tap('#btn-class-close');
+    await page.tap('#btn-conduct');
+    await page.waitForSelector('#conduct-mobile-nav');
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+  } finally {
+    await browser?.close();
+    server.kill();
+  }
+});

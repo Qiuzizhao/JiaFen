@@ -43,6 +43,7 @@ test('圆圈、完整时间轴、拖动预览、重叠拦截、补建与多设�
     await p.mouse.up();
     await p.waitForFunction(() => document.querySelector('#lesson-start').value.includes('10:10'),null,{timeout:3000});
     await p.waitForFunction(() => document.querySelector('#lesson-preview .lesson-preview-net')?.textContent.includes('+5'));
+    await p.click('.lesson-precision summary');
     await p.fill('#lesson-end','2026-11-10T10:20'); await p.dispatchEvent('#lesson-end','change');
     await p.waitForFunction(() => !document.querySelector('#lesson-save').disabled && document.querySelector('#lesson-preview .lesson-preview-net').textContent.endsWith('0'));
     await p.click('#lesson-save');
@@ -58,6 +59,7 @@ test('圆圈、完整时间轴、拖动预览、重叠拦截、补建与多设�
     await p.waitForFunction(() => document.querySelectorAll('.lesson-circle').length === 2);
     await p.locator('[data-lesson]').first().click(); await p.click('#lesson-edit');
     await p.waitForSelector('#lesson-boundary-start');
+    await p.click('.lesson-precision summary');
     await p.fill('#lesson-end','2026-11-10T10:40'); await p.dispatchEvent('#lesson-end','change');
     await p.waitForFunction(() => document.querySelector('#lesson-preview').textContent.includes('重叠'));
     assert.equal(await p.locator('#lesson-save').isDisabled(), true);
@@ -84,6 +86,7 @@ test('圆圈、完整时间轴、拖动预览、重叠拦截、补建与多设�
     assert.match(await p.locator('.lesson-event-card').textContent(),/2026-11-11/);
     await p.selectOption('#lesson-zoom','0.1');
     assert.ok(await p.locator('#lesson-timeline').evaluate(el=>el.scrollWidth)>3000);
+    await p.click('.lesson-more-actions summary');
     await p.click('#lesson-split');
     await p.waitForSelector('#lesson-split-at');
     assert.match(await p.locator('#lesson-split-preview').textContent(),/第一节/);

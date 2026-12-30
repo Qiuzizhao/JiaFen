@@ -39,8 +39,11 @@ test('手机加分，电脑断线后直接重连或刷新都只补播一次', as
       });
       await page.goto(url);
       await page.waitForFunction(() => dataReady && sseConnected && !!sseCursor);
-      await page.click('#current-class-name');
+      await page.click('#sync-status');
     }
+    assert.ok(await phone.locator('#mobile-class-select').isVisible());
+    const card = await phone.locator('#board .group-card').first().boundingBox();
+    assert.ok(card.y < 220, '手机首屏的选班和操作区不应挤压记分卡片');
     const add = phone.locator('#board .group-card[data-gid="1"] button[data-delta="1"]').first();
     await add.tap();
     await desktop.waitForFunction(() => window.voiceCalls.length === 1);

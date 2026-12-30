@@ -7,7 +7,7 @@
   const classList = $('#conduct-classes');
   const mobileNav = $('#conduct-mobile-nav');
   const mobileLayout = page.querySelector('.conduct-layout');
-  const narrowScreen = window.matchMedia('(max-width: 720px)');
+  const narrowScreen = mobileLayoutQuery;
   const topbar = $('#app > .topbar');
   const visualViewport = window.visualViewport;
   const studentTapTolerance = 12;

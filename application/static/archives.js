@@ -123,6 +123,7 @@
       <div class="leaderboard archive-rank-list" role="region" aria-label="归档排行榜结果">${personal && snapshot.reconstructed && !items.length
         ? '<div class="empty">没有可恢复的个人榜记录</div>'
         : archiveRankRows(items, personal, average)}</div>`;
+    revealSelectedChip($('#archives-detail .archive-class-nav'));
   }
   const archiveIcon = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 7.5h18v12a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 19.5v-12Z" fill="currentColor" opacity=".12"/><path d="M3 7.5h18v12a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 19.5v-12ZM2 3h20v4.5H2V3Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M9 12h6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
   function renderArchiveList() {
@@ -165,6 +166,7 @@
       tile.classList.toggle('on', selected);
       tile.setAttribute('aria-pressed', String(selected));
     });
+    revealSelectedChip($('#archives-list'));
     const version = ++archiveState.request;
     archiveState.data = null;
     $('#archives-error').textContent = '';

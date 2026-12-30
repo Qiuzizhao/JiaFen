@@ -69,9 +69,11 @@ test('归档按月查看个人榜、课均和历史小组榜', async () => {
     await detail.getByRole('button', { name: '班级', exact: true }).click();
     assert.equal(await names.first().textContent(), '归档验证班');
 
-    for (const width of [390, 320]) {
-      await page.setViewportSize({ width, height: 780 });
+    for (const width of [844, 768, 390, 320]) {
+      await page.setViewportSize({ width, height: width > 720 ? 390 : 780 });
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+      const header = await page.locator('.topbar').boundingBox();
+      assert.ok(header.height <= (width > 720 ? 60 : 100), `${width}px 下导航栏不应额外换行`);
     }
     await page.click('#archives-new');
     await page.fill('#archive-name', '指定时刻');

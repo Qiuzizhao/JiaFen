@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <!-- 地址栏/状态栏配色跟随主题；投屏模式下由 JS 改成深色 -->
   <meta name="theme-color" content="#ffffff">
   <!-- 加到主屏幕后以独立窗口打开，更像一个 App -->
@@ -14,8 +14,8 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=20260915">
   <link rel="icon" href="/favicon.ico?v=20260915" sizes="any">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=20260915">
-  <link rel="stylesheet" href="/style.css?v=20261207a">
-  <link rel="stylesheet" href="/conduct.css?v=20261202c">
+  <link rel="stylesheet" href="/style.css?v=mobile2">
+  <link rel="stylesheet" href="/conduct.css?v=mobile2">
 </head>
 <body>
 
@@ -38,7 +38,7 @@
   <div id="app" class="hidden">
     <header class="topbar">
       <div class="topbar-brand">
-        <span class="brand">课堂小组积分</span>
+        <span class="brand">课堂<span class="wide-label">小组</span>积分</span>
         <span id="sync-status" class="sync-status offline" title="正在后台连接并核对数据">未同步</span>
       </div>
       <nav class="top-nav" aria-label="功能导航">
@@ -50,10 +50,10 @@
       </nav>
       <div class="actions">
         <button id="btn-voice" class="ghost" title="语音播报开关">🔈 语音播报</button>
-        <button id="btn-projector" class="ghost">投屏模式</button>
-        <button id="btn-settings" class="ghost" type="button" aria-haspopup="dialog" aria-controls="site-settings-modal">⚙ 设置</button>
+        <button id="btn-projector" class="ghost">投屏<span class="wide-label">模式</span></button>
+        <button id="btn-settings" class="ghost" type="button" aria-haspopup="dialog" aria-controls="site-settings-modal"><span class="wide-label">⚙ </span>设置</button>
         <div class="backup-wrap">
-          <button id="btn-backup" class="ghost who-btn" type="button" aria-expanded="false" aria-controls="backup-menu" title="账号与数据备份">👤 <span id="who"></span> <span class="caret" aria-hidden="true">▾</span></button>
+          <button id="btn-backup" class="ghost who-btn" type="button" aria-expanded="false" aria-controls="backup-menu" title="账号与数据备份"><span class="wide-label">👤</span><span id="who" class="wide-label"></span><span class="wide-label caret" aria-hidden="true">▾</span><span class="compact-label">账号</span></button>
           <div id="backup-menu" class="backup-menu hidden">
             <button id="btn-account" type="button">账号与安全</button>
             <button id="btn-export" type="button">导出备份</button>
@@ -81,6 +81,7 @@
       <nav id="reward-class-nav" class="reward-class-nav" aria-label="选择班级"></nav>
       <div id="reward-content" class="reward-content"></div>
     </section>
+
 
     <section id="conduct-page" class="workspace-page hidden" aria-labelledby="conduct-title">
       <div class="conduct-header">
@@ -268,6 +269,10 @@
 
       <!-- 主区：记分板 -->
       <main class="main">
+        <div class="mobile-class-bar">
+          <select id="mobile-class-select" class="mobile-class-select" aria-label="切换班级"></select>
+          <button id="btn-classes" class="ghost" type="button">管理班级</button>
+        </div>
         <div class="board-head">
           <div class="board-title-wrap">
             <button id="btn-toggle-sidebar" class="icon-btn sidebar-toggle-btn" type="button" title="收起/展开班级栏" aria-label="收起或展开班级栏" aria-expanded="true">◧</button>
@@ -287,10 +292,6 @@
               </div>
             </div>
           </div>
-        </div>
-        <div class="mobile-class-bar">
-          <select id="mobile-class-select" class="mobile-class-select" aria-label="切换班级"></select>
-          <button id="btn-classes" class="ghost" type="button">管理班级</button>
         </div>
         <div id="class-score" class="class-score disabled hidden" title="给本班每个小组同时加减分">
           <span class="cs-label">全班</span>
@@ -680,9 +681,9 @@
     <div id="projector-board" class="projector-board"></div>
   </div>
 
-  <script src="/app.js?v=20261208b"></script>
+  <script src="/app.js?v=mobile2"></script>
   <script src="/lessons.js?v=20261128i"></script>
-  <script src="/archives.js?v=20261211a"></script>
-  <script src="/conduct.js?v=20261202d"></script>
+  <script src="/archives.js?v=mobile1"></script>
+  <script src="/conduct.js?v=mobile2"></script>
 </body>
 </html>

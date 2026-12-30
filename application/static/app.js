@@ -1,4 +1,6 @@
 const $ = (s) => document.querySelector(s);
+// 手机横屏继续使用选班抽屉，避免侧栏挤占记分区。与两个样式表的断点一致。
+const mobileLayoutQuery = window.matchMedia('(max-width: 720px), (max-width: 1000px) and (max-height: 599px)');
 // App 已在 body 留出状态栏安全区，顶栏不再重复叠加同一段高度。
 if (document.getElementById('jiafen-shell-safe-area')) {
   document.documentElement.classList.add('jiafen-app-shell');
@@ -472,6 +474,7 @@ function switchWorkspaceView(view, options = {}) {
   $('#lessons-modal')?.classList.toggle('hidden', view !== 'lessons');
   $('#archives-modal')?.classList.toggle('hidden', view !== 'archives');
   $('#conduct-page')?.classList.toggle('hidden', view !== 'conduct');
+  if (window.matchMedia('(max-width: 1000px)').matches) window.scrollTo(0, 0);
   const map = { board: '#btn-board', rewards: '#btn-rewards', lessons: '#btn-lessons', archives: '#btn-archives', conduct: '#btn-conduct' };
   Object.entries(map).forEach(([k, sel]) => {
     const btn = $(sel);
@@ -554,6 +557,17 @@ function rewardGroupHTML(group, className = '') {
   </article>`;
 }
 
+// 只移动横向选择栏，避免刷新榜单时把整页滚回顶部。
+function revealSelectedChip(nav) {
+  if (!nav || nav.scrollWidth <= nav.clientWidth) return;
+  const selected = nav.querySelector('[aria-pressed="true"], .rq-chip.on');
+  if (!selected) return;
+  const bounds = nav.getBoundingClientRect();
+  const chip = selected.getBoundingClientRect();
+  if (chip.left < bounds.left) nav.scrollLeft += chip.left - bounds.left - 4;
+  else if (chip.right > bounds.right) nav.scrollLeft += chip.right - bounds.right + 4;
+}
+
 function renderRewardsPage() {
   const data = state.rewardData;
   if (!data) return;
@@ -567,6 +581,7 @@ function renderRewardsPage() {
     return `<button type="button" class="reward-class-chip ${active ? 'on' : ''}" data-reward-class="${c.id}" aria-pressed="${active}">${esc(c.name)}${count ? `<span>${count}</span>` : ''}</button>`;
   }).join('');
   classNav.classList.toggle('hidden', state.rewardMode !== 'class' || data.classes.length < 2);
+  revealSelectedChip(classNav);
   document.querySelectorAll('[data-reward-mode]').forEach(button => {
     const active = button.dataset.rewardMode === state.rewardMode;
     button.classList.toggle('on', active);
@@ -907,7 +922,13 @@ function toggleCardMore(gid) {
   const card = document.querySelector(`#board .group-card[data-gid="${gid}"]`);
   const pop = card?.querySelector('.card-more-pop');
   const btn = card?.querySelector('[data-card-more]');
-  if (pop) pop.classList.remove('hidden');
+  if (pop) {
+    pop.classList.remove('hidden');
+    // 利用页面的 scroll-padding-top，避开手机端固定导航。
+    if (window.matchMedia('(max-width: 1000px)').matches) {
+      pop.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }
   if (btn) btn.setAttribute('aria-expanded', 'true');
 }
 
@@ -971,7 +992,7 @@ function renderBoard() {
   csBar.classList.toggle('disabled', !cls || !cls.groups.length);
   if (!cls) {
     title.textContent = '请选择班级';
-    board.innerHTML = '<div class="empty">请先在左侧选择或新建一个班级</div>';
+    board.innerHTML = '<div class="empty">请先选择或新建一个班级</div>';
     addBtn.disabled = true;
     resetBtn.disabled = true;
     if (manageBtn) manageBtn.disabled = true;
@@ -983,7 +1004,7 @@ function renderBoard() {
   if (manageBtn) manageBtn.disabled = !cls.groups.length;
   board.classList.toggle('managing', boardManaging && cls.groups.length > 0);
   if (!cls.groups.length) {
-    board.innerHTML = '<div class="empty">这个班级还没有小组，点击右上角「＋ 小组」</div>';
+    board.innerHTML = '<div class="empty">这个班级还没有小组，点击「＋ 小组」添加</div>';
     return;
   }
   const ranks = schoolRankMap();
@@ -2131,7 +2152,7 @@ async function init() {
 
 // ---------------- 投屏 ----------------
 function openProjector() {
-  closeConductWorkspace();
+  if (activeWorkspaceView === 'conduct') switchWorkspaceView('board');
   renderProjector();
   $('#projector').classList.remove('hidden');
   setThemeColor(true);
@@ -2347,6 +2368,9 @@ function renderVoiceButtons() {
   if (top) {
     top.classList.toggle('voice-on', voiceOn);
     top.textContent = needsGesture ? '🔊 启用播报' : voiceOn ? '🔊 语音播报' : '🔈 语音播报';
+    if (typeof matchMedia === 'function' && matchMedia('(max-width: 1000px)').matches) {
+      top.textContent = needsGesture ? '启用播报' : voiceOn ? '播报' : '静音';
+    }
     top.title = needsGesture ? '点击启用本页声音' : voiceOn ? '语音播报已开启，点一下关闭' : '语音播报已关闭，点一下开启';
   }
   const pj = $('#projector-voice');
@@ -2685,6 +2709,7 @@ function rosterQuickFocus(gid) {
   const box = $('#roster-chips');
   if (box) box.querySelectorAll('.rq-chip').forEach(chip =>
     chip.classList.toggle('on', (chip.dataset.gid || '') === state.rosterAddGid));
+  revealSelectedChip(box);
   updateQuickPlaceholder(cls);
   const input = $('#stu-new-name');
   if (input) { input.focus(); if (!isTouchDevice()) input.select(); }
@@ -3083,6 +3108,7 @@ function renderRoster() {
   renderRosterChips(cls);
   renderRosterNav(cls);
   refreshRosterCounts();
+  revealSelectedChip($('#roster-chips'));
   renderUndoBtn();
   applyRosterSearch();
   state.rosterSig = rosterSig(cls);
@@ -3657,6 +3683,8 @@ async function commitOrder() {
 
 // ---------------- 绑定 ----------------
 document.addEventListener('DOMContentLoaded', () => {
+  window.matchMedia('(max-width: 1000px)').addEventListener('change', renderVoiceButtons);
+  mobileLayoutQuery.addEventListener('change', closeMobileClassPanel);
   hardenPasswordFields();
   $('#login-btn').addEventListener('click', doLogin);
   $('#login-pw').addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); });
@@ -4024,21 +4052,6 @@ document.addEventListener('DOMContentLoaded', () => {
   window.addEventListener('online', reconcileIfStale);
   init();
 });
-
-/* ---- 禁用移动端浏览器的页面缩放：双指捏合 / 双击放大 / iOS 手势事件 ---- */
-(function blockPageZoom() {
-  const block = e => { if (e.cancelable) e.preventDefault(); };
-  // iOS Safari 的专有手势事件（新版 iOS 已忽略 viewport 里的 user-scalable=no，只能拦事件）
-  ['gesturestart', 'gesturechange', 'gestureend'].forEach(t =>
-    document.addEventListener(t, block, { passive: false }));
-  // 两根手指同时落在屏幕上：拦掉缩放，单指滚动和卡片拖拽不受影响
-  document.addEventListener('touchstart', e => { if (e.touches.length > 1) block(e); }, { passive: false });
-  document.addEventListener('touchmove', e => { if (e.touches.length > 1) block(e); }, { passive: false });
-  // 双击放大
-  document.addEventListener('dblclick', block, { passive: false });
-  // 少数机型会忽略 viewport 设置，用内联样式再兜一层
-  document.documentElement.style.touchAction = 'pan-x pan-y';
-})();
 
 /* ---- 浮层打开时锁住背后的页面滚动 ----
    名单、账号、清零这些窗口内部都有各自的滚动区，滚到头以后滚轮会「接力」传给背后的

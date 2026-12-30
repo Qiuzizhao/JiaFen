@@ -20,12 +20,16 @@ test('monthly goal modal, award once, remote scoring and next month', async () =
     p.on('pageerror', e => errors.push(e.message));
     for (const page of [p,q]) { await page.goto(url); await page.waitForFunction(() => state.authed); }
     await p.click('#btn-rewards');
+    await p.waitForSelector('.reward-card');
     await p.click('#reward-monthly-open');
     assert.equal(await p.isChecked('#reward-monthly-enabled'), false);
     assert.equal(await p.isDisabled('#reward-monthly-target'), true);
     await p.check('#reward-monthly-enabled');
     await p.fill('#reward-monthly-target', '3');
-    // Select historical and future months explicitly, with duplicate protection.
+    // Start from the fixture months regardless of the device's current month.
+    const defaults = p.locator('#reward-monthly-months .reward-month-chip');
+    for (let n = await defaults.count(); n > 0; n--) await defaults.first().click();
+    await p.fill('#reward-monthly-month', '2026-11'); await p.click('#reward-monthly-add');
     await p.fill('#reward-monthly-month', '2026-10'); await p.click('#reward-monthly-add');
     await p.click('#reward-monthly-add');
     assert.equal(await p.locator('[data-month="2026-10"]').count(), 1);
