@@ -37,29 +37,36 @@
   <!-- 主界面 -->
   <div id="app" class="hidden">
     <header class="topbar">
-      <div class="brand">课堂小组积分 <span id="sync-status" class="sync-status offline" title="正在后台连接并核对数据">未同步</span></div>
+      <div class="topbar-brand">
+        <span class="brand">课堂小组积分</span>
+        <span id="sync-status" class="sync-status offline" title="正在后台连接并核对数据">未同步</span>
+      </div>
+      <nav class="top-nav" aria-label="功能导航">
+        <button id="btn-board" class="nav-tab on" type="button" aria-pressed="true">记分板</button>
+        <button id="btn-rewards" class="nav-tab" type="button" aria-pressed="false">奖励</button>
+        <button id="btn-conduct" class="nav-tab" type="button" aria-pressed="false" aria-controls="conduct-page">惩罚</button>
+        <button id="btn-lessons" class="nav-tab" type="button" aria-pressed="false">课堂</button>
+        <button id="btn-archives" class="nav-tab" type="button" aria-pressed="false">归档</button>
+      </nav>
       <div class="actions">
-        <button id="btn-rewards" class="ghost" aria-pressed="false">奖励</button>
-        <button id="btn-conduct" class="ghost" type="button" aria-pressed="false" aria-controls="conduct-page">惩罚</button>
-        <button id="btn-lessons" class="ghost" type="button">课堂</button>
-        <button id="btn-archives" class="ghost" type="button" aria-haspopup="dialog" aria-controls="archives-modal">归档</button>
-        <button id="btn-settings" class="ghost" type="button" aria-haspopup="dialog" aria-controls="site-settings-modal">设置</button>
-        <button id="btn-classes" class="ghost">班级</button>
-        <div class="backup-wrap">
-          <button id="btn-backup" class="ghost" type="button" aria-expanded="false" aria-controls="backup-menu">备份 <span aria-hidden="true">▾</span></button>
-          <div id="backup-menu" class="backup-menu hidden">
-            <button id="btn-export" type="button">导出备份</button>
-            <button id="btn-import" type="button">导入备份</button>
-          </div>
-        </div>
         <button id="btn-voice" class="ghost" title="语音播报开关">🔈 语音播报</button>
         <button id="btn-projector" class="ghost">投屏模式</button>
-        <button id="btn-account" class="ghost who-btn" title="账号设置">👤 <span id="who"></span></button>
+        <button id="btn-settings" class="ghost" type="button" aria-haspopup="dialog" aria-controls="site-settings-modal">⚙ 设置</button>
+        <div class="backup-wrap">
+          <button id="btn-backup" class="ghost who-btn" type="button" aria-expanded="false" aria-controls="backup-menu" title="账号与数据备份">👤 <span id="who"></span> <span class="caret" aria-hidden="true">▾</span></button>
+          <div id="backup-menu" class="backup-menu hidden">
+            <button id="btn-account" type="button">账号与安全</button>
+            <button id="btn-export" type="button">导出备份</button>
+            <button id="btn-import" type="button">导入备份</button>
+            <div class="menu-divider" role="separator"></div>
+            <button id="btn-menu-logout" class="menu-danger" type="button">退出登录</button>
+          </div>
+        </div>
       </div>
     </header>
     <input type="file" id="import-file" accept="application/json,.json" class="hidden">
 
-    <section id="rewards-page" class="rewards-page hidden" aria-label="奖励">
+    <section id="rewards-page" class="rewards-page workspace-page hidden" aria-label="奖励">
       <div class="reward-controlbar">
         <div class="reward-tabs" role="tablist" aria-label="奖励显示方式">
           <button type="button" class="on" data-reward-mode="class" role="tab" aria-selected="true">按班级</button>
@@ -68,7 +75,7 @@
         <div class="reward-controls">
           <button id="reward-lock-open" class="ghost reward-settings-trigger" type="button" aria-haspopup="dialog" aria-controls="reward-lock-modal">目标锁定</button>
           <button id="reward-monthly-open" class="ghost reward-settings-trigger" type="button" aria-haspopup="dialog" aria-controls="reward-monthly-modal">当月目标</button>
-          <button id="reward-settings-open" class="ghost reward-settings-trigger" type="button" aria-haspopup="dialog" aria-controls="reward-settings-modal"><span aria-hidden="true">⚙</span> 设置</button>
+          <button id="reward-settings-open" class="ghost reward-settings-trigger" type="button" aria-haspopup="dialog" aria-controls="reward-settings-modal"><span aria-hidden="true">⚙</span> 奖励步长</button>
         </div>
       </div>
       <nav id="reward-class-nav" class="reward-class-nav" aria-label="选择班级"></nav>
@@ -200,6 +207,54 @@
       </dialog>
     </section>
 
+    <section id="lessons-modal" class="workspace-page lessons-page hidden" aria-label="课堂记录">
+      <div class="workspace-card lessons-box">
+        <div class="lessons-header">
+          <div class="modal-head">
+            <h3 id="lessons-title">课堂记录</h3>
+            <button id="lessons-close" class="ghost back-btn" type="button">← 返回记分板</button>
+          </div>
+          <div class="lessons-toolbar">
+            <label class="lesson-class-picker"><span>班级</span><select id="lessons-class" aria-label="选择班级"></select></label>
+            <div class="lesson-month-picker"><button id="lessons-prev-month" type="button" aria-label="上一个月">‹</button><input id="lessons-month" type="month" aria-label="选择月份"><button id="lessons-next-month" type="button" aria-label="下一个月">›</button></div>
+            <button id="lessons-current-month" class="ghost" type="button">本月</button>
+            <div class="lessons-toolbar-actions"><button id="lesson-edit" class="ghost lesson-mode-button" type="button">编辑时间轴</button><button id="lessons-new" class="ghost" type="button">补建课堂</button><button id="lessons-settings" class="ghost" type="button" aria-label="课堂识别设置">⚙ 识别间隔</button></div>
+          </div>
+          <div id="lessons-overview" class="lessons-overview" aria-live="polite"></div>
+        </div>
+        <div class="lessons-body">
+          <p id="lessons-error" class="err" role="alert"></p>
+          <div id="lessons-circles"></div>
+          <div id="lesson-detail"></div>
+        </div>
+        <div id="lesson-workflow-bar" class="lesson-workflow-bar" hidden>
+          <div id="lesson-workflow-state" class="lesson-workflow-state" aria-live="polite">已保存</div>
+          <details class="lesson-more-actions"><summary>更多操作</summary><div><button id="lesson-split" class="ghost" type="button">拆分课堂</button><button id="lesson-merge" class="ghost" type="button">合并下一节</button></div></details>
+          <button id="lesson-revert" class="ghost" type="button">取消修改</button>
+          <button id="lesson-save" class="primary" type="button" disabled>保存调整</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="archives-modal" class="workspace-page archives-page hidden" aria-label="积分归档">
+      <div class="workspace-card archives-box">
+        <div class="modal-head">
+          <h3 id="archives-title">积分归档</h3>
+          <button id="archives-close" class="ghost back-btn" type="button">← 返回记分板</button>
+        </div>
+        <div class="archives-layout">
+          <aside class="archives-sidebar" aria-label="归档列表">
+            <button id="archives-new" class="primary" type="button"><span aria-hidden="true">＋</span> 新建归档</button>
+            <nav id="archives-list" class="archives-list" aria-label="选择归档"></nav>
+          </aside>
+          <section class="archives-content" aria-label="归档排行榜">
+            <p id="archives-error" class="err" role="alert"></p>
+            <div id="archives-detail"></div>
+          </section>
+        </div>
+      </div>
+    </section>
+
     <div id="layout" class="layout">
       <!-- 侧栏：班级 -->
       <aside class="sidebar">
@@ -214,15 +269,30 @@
       <!-- 主区：记分板 -->
       <main class="main">
         <div class="board-head">
-          <h2 id="current-class-name" class="board-title">请选择班级</h2>
+          <div class="board-title-wrap">
+            <button id="btn-toggle-sidebar" class="icon-btn sidebar-toggle-btn" type="button" title="收起/展开班级栏" aria-label="收起或展开班级栏" aria-expanded="true">◧</button>
+            <h2 id="current-class-name" class="board-title">请选择班级</h2>
+          </div>
           <div class="board-actions">
-            <button id="btn-roster" class="ghost">📋 班级名单</button>
-            <button id="btn-add-group" class="ghost">＋ 添加小组</button>
-            <button id="btn-reset" class="ghost danger-ghost">清零本班分数</button>
+            <button id="btn-roster" class="ghost" type="button">📋 名单</button>
+            <button id="btn-add-group" class="ghost" type="button">＋ 小组</button>
+            <button id="btn-toggle-class-score" class="ghost" type="button" aria-expanded="false" aria-controls="class-score">全班记分</button>
+            <button id="btn-manage-groups" class="ghost" type="button" aria-pressed="false">整理</button>
+            <div class="board-more-wrap">
+              <button id="btn-board-more" class="icon-btn board-more-btn" type="button" aria-expanded="false" aria-controls="board-more-menu" aria-label="更多操作" title="更多操作">⋯</button>
+              <div id="board-more-menu" class="backup-menu board-more-menu hidden">
+                <button id="btn-card-density" type="button">切换为多档快捷分值</button>
+                <div class="menu-divider" role="separator"></div>
+                <button id="btn-reset" class="menu-danger" type="button">清零本班分数</button>
+              </div>
+            </div>
           </div>
         </div>
-        <select id="mobile-class-select" class="mobile-class-select" aria-label="切换班级"></select>
-        <div id="class-score" class="class-score disabled" title="给本班每个小组同时加减分">
+        <div class="mobile-class-bar">
+          <select id="mobile-class-select" class="mobile-class-select" aria-label="切换班级"></select>
+          <button id="btn-classes" class="ghost" type="button">管理班级</button>
+        </div>
+        <div id="class-score" class="class-score disabled hidden" title="给本班每个小组同时加减分">
           <span class="cs-label">全班</span>
           <div class="cs-quick">
             <button class="qbtn up" data-delta="1" onclick="addClassScore(1)">+1</button>
@@ -240,38 +310,46 @@
         <div id="board" class="board"></div>
       </main>
 
-      <!-- 右侧：排行 + 记录 -->
+      <!-- 右侧：排行 / 记录 -->
       <aside class="right">
-        <div class="panel" id="pane-leaderboard">
-          <div class="panel-head leaderboard-heading">
-            <span>排行榜</span>
-            <div class="lb-month-control"><input id="lb-month" type="month" aria-label="选择排行榜月份" min="1900-01" max="9998-12"></div>
+        <div class="panel right-panel">
+          <div class="right-tabs" role="tablist" aria-label="右侧信息面板">
+            <button id="tab-leaderboard" class="on" type="button" role="tab" aria-selected="true" aria-controls="pane-leaderboard">排行榜</button>
+            <button id="tab-history" type="button" role="tab" aria-selected="false" aria-controls="pane-history">记分记录 <span id="history-badge" class="tab-count hidden"></span></button>
           </div>
-          <div class="lb-toggle lb-scope-controls" role="group" aria-label="排行榜对象">
-            <button id="lb-groups-btn" class="on" type="button" aria-pressed="true">小组榜</button>
-            <button id="lb-personal-btn" type="button" aria-pressed="false">个人榜</button>
-          </div>
-          <div class="lb-period-controls">
-            <div class="lb-toggle" aria-label="排行榜时间">
-              <button id="lb-current-btn" class="on" type="button">当月</button>
-              <button id="lb-history-btn" type="button">历史</button>
+
+          <div id="pane-leaderboard" role="tabpanel" aria-labelledby="tab-leaderboard">
+            <div class="panel-head leaderboard-heading">
+              <span>排行榜</span>
+              <div class="lb-month-control"><input id="lb-month" type="month" aria-label="选择排行榜月份" min="1900-01" max="9998-12"></div>
             </div>
-            <div class="lb-toggle" id="lb-metric-controls" aria-label="排行榜指标"><button id="lb-total-btn" class="on" type="button" aria-pressed="true">总分</button><button id="lb-average-btn" type="button" aria-pressed="false">课均</button></div>
+            <div class="lb-toggle lb-scope-controls" role="group" aria-label="排行榜对象">
+              <button id="lb-groups-btn" class="on" type="button" aria-pressed="true">小组榜</button>
+              <button id="lb-personal-btn" type="button" aria-pressed="false">个人榜</button>
+            </div>
+            <div class="lb-period-controls">
+              <div class="lb-toggle" aria-label="排行榜时间">
+                <button id="lb-current-btn" class="on" type="button">当月</button>
+                <button id="lb-history-btn" type="button">历史</button>
+              </div>
+              <div class="lb-toggle" id="lb-metric-controls" aria-label="排行榜指标"><button id="lb-total-btn" class="on" type="button" aria-pressed="true">总分</button><button id="lb-average-btn" type="button" aria-pressed="false">课均</button></div>
+            </div>
+            <div class="lb-toggle lb-scope-controls" id="lb-toggle" aria-label="排行榜范围">
+              <button id="lb-class-btn" class="on">全班</button>
+              <button id="lb-school-btn">全校</button>
+              <button id="lb-classes-btn">班级</button>
+            </div>
+            <div class="lb-period-caption"><div id="lb-period-label" class="lb-period-label" aria-live="polite"></div><small id="lb-basis-hint"></small></div>
+            <div id="leaderboard" class="leaderboard" role="region" aria-label="排行榜结果"></div>
           </div>
-          <div class="lb-toggle lb-scope-controls" id="lb-toggle" aria-label="排行榜范围">
-            <button id="lb-class-btn" class="on">全班</button>
-            <button id="lb-school-btn">全校</button>
-            <button id="lb-classes-btn">班级</button>
+
+          <div id="pane-history" class="hidden" role="tabpanel" aria-labelledby="tab-history">
+            <div class="panel-head history-head">
+              <span>最近记录</span>
+              <button id="btn-undo" class="ghost" type="button">撤销上一条</button>
+            </div>
+            <div id="history" class="history"></div>
           </div>
-          <div class="lb-period-caption"><div id="lb-period-label" class="lb-period-label" aria-live="polite"></div><small id="lb-basis-hint"></small></div>
-          <div id="leaderboard" class="leaderboard" role="region" aria-label="排行榜结果"></div>
-        </div>
-        <div class="panel history-panel">
-          <div class="panel-head">
-            记分记录
-            <button id="btn-undo" class="ghost" style="margin-left:auto;">撤销上一条</button>
-          </div>
-          <div id="history" class="history"></div>
         </div>
       </aside>
     </div>
@@ -289,31 +367,6 @@
       <p id="group-create-error" class="err" role="alert"></p>
       <div class="modal-actions"><button id="group-create-cancel" class="ghost" type="button">取消</button><button id="group-create-save" class="primary" type="submit">添加</button></div>
     </form>
-  </div>
-  <div id="lessons-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="lessons-title">
-    <div class="modal-box lessons-box">
-      <div class="lessons-header">
-        <div class="modal-head"><h3 id="lessons-title">课堂记录</h3><button id="lessons-close" class="icon-btn" type="button" aria-label="关闭">✕</button></div>
-        <div class="lessons-toolbar">
-          <label class="lesson-class-picker"><span>班级</span><select id="lessons-class" aria-label="选择班级"></select></label>
-          <div class="lesson-month-picker"><button id="lessons-prev-month" type="button" aria-label="上一个月">‹</button><input id="lessons-month" type="month" aria-label="选择月份"><button id="lessons-next-month" type="button" aria-label="下一个月">›</button></div>
-          <button id="lessons-current-month" class="ghost" type="button">本月</button>
-          <div class="lessons-toolbar-actions"><button id="lesson-edit" class="ghost lesson-mode-button" type="button">编辑时间轴</button><button id="lessons-new" class="ghost" type="button">补建课堂</button><button id="lessons-settings" class="ghost" type="button" aria-label="课堂识别设置">⚙ 设置</button></div>
-        </div>
-        <div id="lessons-overview" class="lessons-overview" aria-live="polite"></div>
-      </div>
-      <div class="lessons-body">
-        <p id="lessons-error" class="err" role="alert"></p>
-        <div id="lessons-circles"></div>
-        <div id="lesson-detail"></div>
-      </div>
-      <div id="lesson-workflow-bar" class="lesson-workflow-bar" hidden>
-        <div id="lesson-workflow-state" class="lesson-workflow-state" aria-live="polite">已保存</div>
-        <details class="lesson-more-actions"><summary>更多操作</summary><div><button id="lesson-split" class="ghost" type="button">拆分课堂</button><button id="lesson-merge" class="ghost" type="button">合并下一节</button></div></details>
-        <button id="lesson-revert" class="ghost" type="button">取消修改</button>
-        <button id="lesson-save" class="primary" type="button" disabled>保存调整</button>
-      </div>
-    </div>
   </div>
   <div id="lesson-form-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="lesson-form-title">
     <form id="lesson-form" class="modal-box lesson-form-box">
@@ -334,31 +387,12 @@
   </div>
   <div id="lesson-settings-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="lesson-settings-title">
     <form id="lesson-settings-form" class="modal-box lesson-form-box">
-      <h3 id="lesson-settings-title">课堂识别设置</h3>
+      <div class="modal-head"><h3 id="lesson-settings-title">课堂识别设置</h3><button id="lesson-settings-close" type="button" class="icon-btn" aria-label="关闭">✕</button></div>
       <label for="lesson-window">自动识别间隔（分钟）</label><input id="lesson-window" type="number" min="5" max="360" required>
       <p class="muted">相邻记分间隔不超过此值时，可能归为同一课堂；不代表实际课长。已人工调整的边界保持原样。</p>
       <p id="lesson-settings-error" class="err" role="alert"></p>
       <div class="modal-actions"><button id="lesson-settings-cancel" type="button" class="ghost">取消</button><button type="submit" class="primary">保存</button></div>
     </form>
-  </div>
-  <!-- 奖励设置 -->
-  <div id="archives-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="archives-title">
-    <div class="modal-box archives-box">
-      <div class="modal-head">
-        <h3 id="archives-title">积分归档</h3>
-        <button id="archives-close" class="icon-btn" type="button" aria-label="关闭">✕</button>
-      </div>
-      <div class="archives-layout">
-        <aside class="archives-sidebar" aria-label="归档列表">
-          <button id="archives-new" class="primary" type="button"><span aria-hidden="true">＋</span> 新建归档</button>
-          <nav id="archives-list" class="archives-list" aria-label="选择归档"></nav>
-        </aside>
-        <section class="archives-content" aria-label="归档排行榜">
-          <p id="archives-error" class="err" role="alert"></p>
-          <div id="archives-detail"></div>
-        </section>
-      </div>
-    </div>
   </div>
   <div id="archive-create-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="archive-create-title">
     <form id="archive-create-form" class="modal-box archive-create-box">
@@ -384,31 +418,73 @@
   </div>
   <div id="site-settings-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="site-settings-title">
     <div class="modal-box site-settings-box">
-      <div class="modal-head"><h3 id="site-settings-title">设置</h3><button id="site-settings-close" class="icon-btn" type="button" aria-label="关闭">✕</button></div>
-      <form id="site-settings-form">
-        <section class="site-settings-section" aria-labelledby="score-link-settings-title">
-          <h4 id="score-link-settings-title">记分联动</h4>
+      <div class="modal-head"><h3 id="site-settings-title">设置中心</h3><button id="site-settings-close" class="icon-btn" type="button" aria-label="关闭">✕</button></div>
+      <div class="settings-tabs" role="tablist" aria-label="设置分类">
+        <button type="button" class="on" data-settings-tab="general" role="tab" aria-selected="true">记分与课均</button>
+        <button type="button" data-settings-tab="ui" role="tab" aria-selected="false">界面偏好</button>
+        <button type="button" data-settings-tab="rules" role="tab" aria-selected="false">课堂与奖励</button>
+      </div>
+      <div id="settings-pane-general">
+        <form id="site-settings-form">
+          <section class="site-settings-section" aria-labelledby="score-link-settings-title">
+            <h4 id="score-link-settings-title">记分联动</h4>
+            <label class="site-settings-switch">
+              <span>学生记分同步到小组和班级</span>
+              <input id="student-score-updates-group" type="checkbox" role="switch">
+            </label>
+            <label class="site-settings-switch">
+              <span>全班记分同步到每位学生</span>
+              <input id="class-score-updates-students" type="checkbox" role="switch">
+            </label>
+          </section>
+          <section class="site-settings-section" aria-labelledby="average-settings-title">
+            <h4 id="average-settings-title">课均统计</h4>
+            <div class="site-settings-range" role="group" aria-label="课均统计范围">
+              <button id="average-start-clear" type="button" aria-pressed="true">全部日期</button>
+              <button id="average-start-specific" type="button" aria-pressed="false">指定日期</button>
+            </div>
+            <div class="site-settings-date"><input id="average-start-date" aria-label="课均统计起始日期" type="date" min="1900-01-01" max="9998-12-31" aria-describedby="average-settings-hint"></div>
+            <p id="average-settings-hint" class="site-settings-hint">使用全部已登记课堂与积分。</p>
+          </section>
+          <p id="site-settings-error" class="err" role="alert"></p>
+          <div class="modal-actions"><button id="site-settings-cancel" class="ghost" type="button">取消</button><button id="site-settings-save" class="primary" type="submit">保存</button></div>
+        </form>
+      </div>
+      <div id="settings-pane-ui" class="hidden">
+        <section class="site-settings-section">
+          <h4>记分板外观</h4>
           <label class="site-settings-switch">
-            <span>学生记分同步到小组和班级</span>
-            <input id="student-score-updates-group" type="checkbox" role="switch">
+            <span>小组卡片显示多档快捷按钮（+1~+3 / -1~-3）</span>
+            <input id="pref-card-full" type="checkbox" role="switch">
           </label>
           <label class="site-settings-switch">
-            <span>全班记分同步到每位学生</span>
-            <input id="class-score-updates-students" type="checkbox" role="switch">
+            <span>默认展开「全班记分」工具条</span>
+            <input id="pref-show-class-score" type="checkbox" role="switch">
+          </label>
+          <label class="site-settings-switch">
+            <span>收起左侧班级列表栏</span>
+            <input id="pref-collapse-sidebar" type="checkbox" role="switch">
           </label>
         </section>
-        <section class="site-settings-section" aria-labelledby="average-settings-title">
-          <h4 id="average-settings-title">课均统计</h4>
-          <div class="site-settings-range" role="group" aria-label="课均统计范围">
-            <button id="average-start-clear" type="button" aria-pressed="true">全部日期</button>
-            <button id="average-start-specific" type="button" aria-pressed="false">指定日期</button>
+        <p class="site-settings-hint">界面偏好立即生效，仅保存在当前设备上。</p>
+      </div>
+      <div id="settings-pane-rules" class="hidden">
+        <section class="site-settings-section">
+          <h4>课堂与奖励入口</h4>
+          <p class="site-settings-hint" style="margin-top:0;margin-bottom:10px;">调整课堂自动分节时间间隔，或前往管理奖励触发规则。</p>
+          <div class="settings-quick-links">
+            <button id="settings-open-lesson-window" class="ghost" type="button">⚙ 课堂识别间隔</button>
+            <button id="settings-open-rewards" class="ghost" type="button">✦ 奖励规则与目标</button>
           </div>
-          <div class="site-settings-date"><input id="average-start-date" aria-label="课均统计起始日期" type="date" min="1900-01-01" max="9998-12-31" aria-describedby="average-settings-hint"></div>
-          <p id="average-settings-hint" class="site-settings-hint">使用全部已登记课堂与积分。</p>
         </section>
-        <p id="site-settings-error" class="err" role="alert"></p>
-        <div class="modal-actions"><button id="site-settings-cancel" class="ghost" type="button">取消</button><button id="site-settings-save" class="primary" type="submit">保存</button></div>
-      </form>
+        <section class="site-settings-section">
+          <h4>数据备份与恢复</h4>
+          <div class="settings-quick-links">
+            <button id="settings-export-btn" class="ghost" type="button">导出 JSON 备份</button>
+            <button id="settings-import-btn" class="ghost" type="button">从备份恢复</button>
+          </div>
+        </section>
+      </div>
     </div>
   </div>
   <div id="reward-monthly-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="reward-monthly-title">
@@ -605,7 +681,7 @@
   </div>
 
   <script src="/app.js?v=20261208b"></script>
-  <script src="/lessons.js?v=20261102i"></script>
+  <script src="/lessons.js?v=20261128i"></script>
   <script src="/archives.js?v=20261211a"></script>
   <script src="/conduct.js?v=20261202d"></script>
 </body>

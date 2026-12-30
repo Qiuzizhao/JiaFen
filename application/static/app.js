@@ -128,6 +128,17 @@ let siteSettingsRequest = 0;
 let siteSettingsLoaded = false;
 let siteSettingsSpecific = false;
 let siteSettingsDateDraft = '';
+function setSettingsTab(tab = 'general') {
+  document.querySelectorAll('[data-settings-tab]').forEach(btn => {
+    const active = btn.dataset.settingsTab === tab;
+    btn.classList.toggle('on', active);
+    btn.setAttribute('aria-selected', String(active));
+  });
+  $('#settings-pane-general')?.classList.toggle('hidden', tab !== 'general');
+  $('#settings-pane-ui')?.classList.toggle('hidden', tab !== 'ui');
+  $('#settings-pane-rules')?.classList.toggle('hidden', tab !== 'rules');
+  if (tab === 'ui') syncUIPrefControls();
+}
 function renderSiteSettings() {
   const disabled = !siteSettingsLoaded || siteSettingsBusy;
   $('#student-score-updates-group').disabled = disabled;
@@ -149,6 +160,8 @@ function setSiteSettingsRange(specific) {
 }
 async function openSiteSettings() {
   closeBackupMenu();
+  closeBoardMoreMenu();
+  setSettingsTab('general');
   const version = ++siteSettingsRequest;
   $('#site-settings-error').textContent = '';
   $('#average-start-date').value = '';
@@ -431,51 +444,68 @@ function closeRewardConfirm(restoreFocus = true) {
   }
 }
 
-function openConductWorkspace() {
-  closeBackupMenu();
-  if (state.rewardOpen) void toggleRewardsPage();
-  $('#app').classList.add('conduct-mode');
-  $('#layout').classList.add('hidden');
-  $('#conduct-page').classList.remove('hidden');
-  $('#btn-conduct').setAttribute('aria-pressed', 'true');
-  window.scrollTo(0, 0);
-  return true;
-}
-
-function closeConductWorkspace() {
-  if ($('#conduct-page').classList.contains('hidden')) return;
-  for (const id of ['conduct-assignment-panel', 'conduct-template-panel', 'conduct-detail']) {
-    document.getElementById(id).close();
+let activeWorkspaceView = 'board';
+function switchWorkspaceView(view, options = {}) {
+  if (view === activeWorkspaceView && !options.force) return true;
+  if (activeWorkspaceView === 'lessons' && view !== 'lessons') {
+    if (typeof window.closeLessonsView === 'function' && !window.closeLessonsView({ silentView: true })) return false;
   }
-  $('#conduct-page').classList.add('hidden');
-  $('#app').classList.remove('conduct-mode');
-  $('#layout').classList.toggle('hidden', state.rewardOpen);
-  $('#btn-conduct').setAttribute('aria-pressed', 'false');
-}
-
-async function toggleRewardsPage() {
-  closeBackupMenu();
-  const opening = !state.rewardOpen;
-  if (opening) closeConductWorkspace();
-  if (opening) state.rewardReturnY = window.scrollY;
-  else {
+  if (activeWorkspaceView === 'archives' && view !== 'archives') {
+    if (typeof window.closeArchivesView === 'function' && !window.closeArchivesView({ silentView: true })) return false;
+  }
+  if (activeWorkspaceView === 'rewards' && view !== 'rewards') {
     closeRewardLocks(false);
     closeRewardSettings(false);
     closeRewardConfirm(false);
     closeRewardAdd(false);
   }
-  state.rewardOpen = !state.rewardOpen;
-  $('#app').classList.toggle('reward-mode', state.rewardOpen);
-  $('#layout')?.classList.toggle('hidden', state.rewardOpen);
-  $('#rewards-page').classList.toggle('hidden', !state.rewardOpen);
-  $('#btn-rewards').textContent = state.rewardOpen ? '退出奖励' : '奖励';
-  $('#btn-rewards').setAttribute('aria-pressed', String(state.rewardOpen));
-  if (!state.rewardOpen) {
-    window.scrollTo(0, state.rewardReturnY);
-    return;
+  if (activeWorkspaceView === 'conduct' && view !== 'conduct') {
+    $('#conduct-detail')?.close();
+    $('#conduct-template-panel')?.close();
+    $('#conduct-assignment-panel')?.close();
   }
-  window.scrollTo(0, 0);
-  await refreshRewards();
+  activeWorkspaceView = view;
+  state.rewardOpen = view === 'rewards';
+  $('#app').classList.toggle('reward-mode', state.rewardOpen);
+  $('#layout')?.classList.toggle('hidden', view !== 'board');
+  $('#rewards-page')?.classList.toggle('hidden', view !== 'rewards');
+  $('#lessons-modal')?.classList.toggle('hidden', view !== 'lessons');
+  $('#archives-modal')?.classList.toggle('hidden', view !== 'archives');
+  $('#conduct-page')?.classList.toggle('hidden', view !== 'conduct');
+  const map = { board: '#btn-board', rewards: '#btn-rewards', lessons: '#btn-lessons', archives: '#btn-archives', conduct: '#btn-conduct' };
+  Object.entries(map).forEach(([k, sel]) => {
+    const btn = $(sel);
+    if (!btn) return;
+    const on = k === view;
+    btn.classList.toggle('on', on);
+    btn.setAttribute('aria-pressed', String(on));
+  });
+  return true;
+}
+
+function openConductWorkspace() {
+  closeBackupMenu();
+  closeBoardMoreMenu();
+  return switchWorkspaceView('conduct');
+}
+
+function closeConductWorkspace() {
+  if (activeWorkspaceView === 'conduct') switchWorkspaceView('board');
+}
+
+async function toggleRewardsPage() {
+  closeBackupMenu();
+  closeBoardMoreMenu();
+  const opening = activeWorkspaceView !== 'rewards';
+  if (opening) {
+    state.rewardReturnY = window.scrollY;
+    if (!switchWorkspaceView('rewards')) return;
+    window.scrollTo(0, 0);
+    await refreshRewards();
+  } else {
+    if (!switchWorkspaceView('board')) return;
+    window.scrollTo(0, state.rewardReturnY);
+  }
 }
 
 async function refreshRewards() {
@@ -684,7 +714,7 @@ function showLogin() {
   document.dispatchEvent(new Event('jiafen:lesson-session-ended'));
   document.dispatchEvent(new Event('jiafen:archive-session-ended'));
   document.dispatchEvent(new Event('jiafen:conduct-session-ended'));
-  closeConductWorkspace();
+  switchWorkspaceView('board', { force: true });
   $('#group-create-modal').classList.add('hidden');
   $('#group-students-modal')?.close();
   $('#app').classList.add('hidden');
@@ -815,9 +845,103 @@ function updateProjectorScores() {
 const QUICK_DELTAS = [1, 2, 3, -1, -2, -3];
 const signedScore = value => value > 0 ? '+' + value : String(value);
 
+const PREF_CARD_FULL_KEY = 'jiafen.cardFullQuick';
+const PREF_CLASS_SCORE_KEY = 'jiafen.showClassScore';
+const PREF_SIDEBAR_KEY = 'jiafen.sidebarCollapsed';
+const PREF_RIGHT_TAB_KEY = 'jiafen.rightTab';
+
+let prefCardFull = localStorage.getItem(PREF_CARD_FULL_KEY) === '1';
+let prefShowClassScore = localStorage.getItem(PREF_CLASS_SCORE_KEY) === '1';
+let prefSidebarCollapsed = localStorage.getItem(PREF_SIDEBAR_KEY) === '1';
+let rightPanelTab = localStorage.getItem(PREF_RIGHT_TAB_KEY) === 'history' ? 'history' : 'leaderboard';
+let boardManaging = false;
+let openCardMoreGid = null;
+
+function applyBoardPrefs() {
+  const layout = $('#layout');
+  if (layout) layout.classList.toggle('sidebar-collapsed', prefSidebarCollapsed);
+  const sbBtn = $('#btn-toggle-sidebar');
+  if (sbBtn) sbBtn.setAttribute('aria-expanded', String(!prefSidebarCollapsed));
+  const csBar = $('#class-score');
+  if (csBar) csBar.classList.toggle('hidden', !prefShowClassScore);
+  const csBtn = $('#btn-toggle-class-score');
+  if (csBtn) {
+    csBtn.classList.toggle('on', prefShowClassScore);
+    csBtn.setAttribute('aria-expanded', String(prefShowClassScore));
+  }
+  const densityBtn = $('#btn-card-density');
+  if (densityBtn) densityBtn.textContent = prefCardFull ? '切换为简洁卡片（+1 / -1）' : '切换为多档快捷分值';
+  syncUIPrefControls();
+}
+
+function syncUIPrefControls() {
+  const f = $('#pref-card-full'); if (f) f.checked = prefCardFull;
+  const c = $('#pref-show-class-score'); if (c) c.checked = prefShowClassScore;
+  const s = $('#pref-collapse-sidebar'); if (s) s.checked = prefSidebarCollapsed;
+}
+
+function setRightTab(tab) {
+  rightPanelTab = tab === 'history' ? 'history' : 'leaderboard';
+  localStorage.setItem(PREF_RIGHT_TAB_KEY, rightPanelTab);
+  const isLb = rightPanelTab === 'leaderboard';
+  $('#tab-leaderboard')?.classList.toggle('on', isLb);
+  $('#tab-leaderboard')?.setAttribute('aria-selected', String(isLb));
+  $('#tab-history')?.classList.toggle('on', !isLb);
+  $('#tab-history')?.setAttribute('aria-selected', String(!isLb));
+  $('#pane-leaderboard')?.classList.toggle('hidden', !isLb);
+  $('#pane-history')?.classList.toggle('hidden', isLb);
+}
+
+function closeCardMore() {
+  if (openCardMoreGid == null) return;
+  openCardMoreGid = null;
+  document.querySelectorAll('#board .card-more-pop').forEach(el => el.classList.add('hidden'));
+  document.querySelectorAll('#board [data-card-more]').forEach(btn => btn.setAttribute('aria-expanded', 'false'));
+}
+
+function toggleCardMore(gid) {
+  const willOpen = openCardMoreGid !== gid;
+  closeCardMore();
+  if (!willOpen) return;
+  openCardMoreGid = gid;
+  const card = document.querySelector(`#board .group-card[data-gid="${gid}"]`);
+  const pop = card?.querySelector('.card-more-pop');
+  const btn = card?.querySelector('[data-card-more]');
+  if (pop) pop.classList.remove('hidden');
+  if (btn) btn.setAttribute('aria-expanded', 'true');
+}
+
+function applyCardCustomScore(gid) {
+  const card = document.querySelector(`#board .group-card[data-gid="${gid}"]`);
+  const input = card?.querySelector('.card-custom-input');
+  const val = parseInt(input?.value.trim() || '', 10);
+  if (isNaN(val) || val === 0) { input?.focus(); return; }
+  if (input) input.value = '';
+  closeCardMore();
+  addScore(gid, val);
+}
+
 function groupCard(g, ranks) {
   const rk = ranks.get(g.id);
   const rankBadge = rk != null ? rankBadgeHTML(rk) : '';
+  const quickHTML = prefCardFull
+    ? `<div class="quick">
+        ${QUICK_DELTAS.map(v => `<button class="qbtn ${v > 0 ? 'up' : 'down'}" data-delta="${v}" onclick="addScore(${g.id},${v})">${signedScore(v)}</button>`).join('')}
+      </div>`
+    : `<div class="quick compact-quick">
+        <button class="qbtn up" data-delta="1" onclick="addScore(${g.id},1)">+1</button>
+        <button class="qbtn more-score" type="button" data-card-more="${g.id}" aria-expanded="false" title="更多分值">±</button>
+        <button class="qbtn down" data-delta="-1" onclick="addScore(${g.id},-1)">-1</button>
+      </div>
+      <div class="card-more-pop hidden" role="group" aria-label="${esc(g.name)}更多分值">
+        <div class="cmp-presets">
+          ${[2, 3, -2, -3].map(v => `<button type="button" class="qbtn ${v > 0 ? 'up' : 'down'}" onclick="closeCardMore();addScore(${g.id},${v})">${signedScore(v)}</button>`).join('')}
+        </div>
+        <div class="cmp-custom">
+          <input type="number" class="card-custom-input" placeholder="分值" aria-label="自定义分值">
+          <button type="button" class="primary cmp-submit" data-card-custom="${g.id}">记分</button>
+        </div>
+      </div>`;
   return `
   <div class="group-card" data-gid="${g.id}" style="--c:${esc(g.color)}">
     <div class="group-head">
@@ -831,9 +955,7 @@ function groupCard(g, ranks) {
       </div></div>
     </div>
     <div class="group-score-row"><div class="gscore">${g.score}</div></div>
-    <div class="quick">
-      ${QUICK_DELTAS.map(v => `<button class="qbtn ${v > 0 ? 'up' : 'down'}" data-delta="${v}" onclick="addScore(${g.id},${v})">${signedScore(v)}</button>`).join('')}
-    </div>
+    ${quickHTML}
   </div>`;
 }
 
@@ -843,20 +965,25 @@ function renderBoard() {
   const board = $('#board');
   const addBtn = $('#btn-add-group');
   const resetBtn = $('#btn-reset');
+  const manageBtn = $('#btn-manage-groups');
   const csBar = $('#class-score');
+  openCardMoreGid = null;
   csBar.classList.toggle('disabled', !cls || !cls.groups.length);
   if (!cls) {
     title.textContent = '请选择班级';
     board.innerHTML = '<div class="empty">请先在左侧选择或新建一个班级</div>';
     addBtn.disabled = true;
     resetBtn.disabled = true;
+    if (manageBtn) manageBtn.disabled = true;
     return;
   }
   title.textContent = cls.name;
   addBtn.disabled = false;
   resetBtn.disabled = false;
+  if (manageBtn) manageBtn.disabled = !cls.groups.length;
+  board.classList.toggle('managing', boardManaging && cls.groups.length > 0);
   if (!cls.groups.length) {
-    board.innerHTML = '<div class="empty">这个班级还没有小组，点击右上角「添加小组」</div>';
+    board.innerHTML = '<div class="empty">这个班级还没有小组，点击右上角「＋ 小组」</div>';
     return;
   }
   const ranks = schoolRankMap();
@@ -1146,7 +1273,12 @@ function setLeaderboardMode(mode) {
 
 function renderHistory() {
   const el = $('#history');
-  if (!state.history.length) { el.innerHTML = '<div class="empty">暂无记分记录</div>'; return; }
+  const badge = $('#history-badge');
+  if (!state.history.length) {
+    el.innerHTML = '<div class="empty">暂无记分记录</div>';
+    if (badge) { badge.textContent = ''; badge.classList.add('hidden'); }
+    return;
+  }
   // 全班加减分同一批次插入多条记录，这里合并成一条显示
   const items = [];
   state.history.forEach(h => {
@@ -1154,6 +1286,10 @@ function renderHistory() {
     if (h.batch_id && prev && prev.batch_id === h.batch_id) { prev.count++; return; }
     items.push({ ...h, count: 1 });
   });
+  if (badge) {
+    badge.textContent = items.length > 99 ? '99+' : String(items.length);
+    badge.classList.remove('hidden');
+  }
   el.innerHTML = items.map(h => {
     const base = h.batch_id ? `全班 · ${h.count}组` : h.group_name;
     const label = [h.student_name, h.class_name, base, h.applies_to_group === false && '仅个人'].filter(Boolean).join(' · ');
@@ -1579,19 +1715,35 @@ async function delGroup(id) {
   } catch (e) { alert(e.message); }
 }
 
-// ---------------- 备份 ----------------
+// ---------------- 备份 & 菜单 ----------------
 function closeBackupMenu(restoreFocus = false) {
   const menu = $('#backup-menu');
-  if (menu.classList.contains('hidden')) return;
+  if (!menu || menu.classList.contains('hidden')) return;
   menu.classList.add('hidden');
-  $('#btn-backup').setAttribute('aria-expanded', 'false');
-  if (restoreFocus) $('#btn-backup').focus();
+  $('#btn-backup')?.setAttribute('aria-expanded', 'false');
+  if (restoreFocus) $('#btn-backup')?.focus();
 }
 
 function toggleBackupMenu() {
+  closeBoardMoreMenu();
   const opening = $('#backup-menu').classList.contains('hidden');
   $('#backup-menu').classList.toggle('hidden', !opening);
   $('#btn-backup').setAttribute('aria-expanded', String(opening));
+}
+
+function closeBoardMoreMenu(restoreFocus = false) {
+  const menu = $('#board-more-menu');
+  if (!menu || menu.classList.contains('hidden')) return;
+  menu.classList.add('hidden');
+  $('#btn-board-more')?.setAttribute('aria-expanded', 'false');
+  if (restoreFocus) $('#btn-board-more')?.focus();
+}
+
+function toggleBoardMoreMenu() {
+  closeBackupMenu();
+  const opening = $('#board-more-menu').classList.contains('hidden');
+  $('#board-more-menu').classList.toggle('hidden', !opening);
+  $('#btn-board-more').setAttribute('aria-expanded', String(opening));
 }
 
 async function doExport() {
@@ -1633,6 +1785,7 @@ async function doLogin() {
     await bootstrap(res.current_class_id);
   } catch (e) { $('#login-err').textContent = e.message; }
 }
+
 async function doLogout() {
   closeAccount();   // 退出入口在账号弹窗里，顺手把弹窗关掉
   try { await api('/api/logout', { method: 'POST' }); } catch (e) {}
@@ -3588,12 +3741,11 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   $('#btn-class-score').addEventListener('click', applyClassCustom);
   $('#class-amount').addEventListener('keydown', e => { if (e.key === 'Enter') applyClassCustom(); });
-  $('#btn-reset').addEventListener('click', openReset);
+  $('#btn-reset').addEventListener('click', () => { closeBoardMoreMenu(); openReset(); });
   $('#reset-confirm').addEventListener('click', confirmReset);
   $('#reset-cancel').addEventListener('click', closeReset);
   $('#reset-pw').addEventListener('keydown', e => { if (e.key === 'Enter') confirmReset(); });
   $('#reset-modal').addEventListener('click', e => { if (e.target === e.currentTarget) closeReset(); });
-  $('#btn-account').addEventListener('click', openAccount);
   $('#account-close').addEventListener('click', closeAccount);
   $('#account-modal').addEventListener('click', e => { if (e.target === e.currentTarget) closeAccount(); });
   $('#pw-save').addEventListener('click', saveMyPassword);
@@ -3634,7 +3786,67 @@ document.addEventListener('DOMContentLoaded', () => {
     $('#projector-voice').classList.add('hidden');
   }
   renderVoiceButtons();
+  $('#btn-board').addEventListener('click', () => { closeBackupMenu(); closeBoardMoreMenu(); switchWorkspaceView('board'); });
   $('#btn-rewards').addEventListener('click', toggleRewardsPage);
+  $('#btn-toggle-sidebar').addEventListener('click', () => {
+    prefSidebarCollapsed = !prefSidebarCollapsed;
+    localStorage.setItem(PREF_SIDEBAR_KEY, prefSidebarCollapsed ? '1' : '0');
+    applyBoardPrefs();
+  });
+  $('#btn-toggle-class-score').addEventListener('click', () => {
+    prefShowClassScore = !prefShowClassScore;
+    localStorage.setItem(PREF_CLASS_SCORE_KEY, prefShowClassScore ? '1' : '0');
+    applyBoardPrefs();
+  });
+  $('#btn-manage-groups').addEventListener('click', () => {
+    boardManaging = !boardManaging;
+    const btn = $('#btn-manage-groups');
+    btn.classList.toggle('on', boardManaging);
+    btn.setAttribute('aria-pressed', String(boardManaging));
+    btn.textContent = boardManaging ? '完成' : '整理';
+    $('#board').classList.toggle('managing', boardManaging);
+  });
+  $('#btn-board-more').addEventListener('click', toggleBoardMoreMenu);
+  $('#btn-card-density').addEventListener('click', () => {
+    closeBoardMoreMenu(true);
+    prefCardFull = !prefCardFull;
+    localStorage.setItem(PREF_CARD_FULL_KEY, prefCardFull ? '1' : '0');
+    applyBoardPrefs();
+    renderBoard();
+  });
+  $('#tab-leaderboard').addEventListener('click', () => setRightTab('leaderboard'));
+  $('#tab-history').addEventListener('click', () => setRightTab('history'));
+  document.querySelectorAll('[data-settings-tab]').forEach(btn => {
+    btn.addEventListener('click', () => setSettingsTab(btn.dataset.settingsTab));
+  });
+  $('#pref-card-full').addEventListener('change', e => {
+    prefCardFull = e.target.checked;
+    localStorage.setItem(PREF_CARD_FULL_KEY, prefCardFull ? '1' : '0');
+    applyBoardPrefs();
+    renderBoard();
+  });
+  $('#pref-show-class-score').addEventListener('change', e => {
+    prefShowClassScore = e.target.checked;
+    localStorage.setItem(PREF_CLASS_SCORE_KEY, prefShowClassScore ? '1' : '0');
+    applyBoardPrefs();
+  });
+  $('#pref-collapse-sidebar').addEventListener('change', e => {
+    prefSidebarCollapsed = e.target.checked;
+    localStorage.setItem(PREF_SIDEBAR_KEY, prefSidebarCollapsed ? '1' : '0');
+    applyBoardPrefs();
+  });
+  $('#settings-open-lesson-window').addEventListener('click', () => {
+    closeSiteSettings();
+    $('#lessons-settings').click();
+  });
+  $('#settings-open-rewards').addEventListener('click', async () => {
+    closeSiteSettings();
+    if (activeWorkspaceView !== 'rewards') await toggleRewardsPage();
+  });
+  $('#settings-export-btn').addEventListener('click', () => { closeSiteSettings(); doExport(); });
+  $('#settings-import-btn').addEventListener('click', () => { closeSiteSettings(); doImport(); });
+  applyBoardPrefs();
+  setRightTab(rightPanelTab);
   $('#reward-lock-open').addEventListener('click', openRewardLocks);
   $('#reward-lock-close').addEventListener('click', () => closeRewardLocks());
   $('#reward-lock-modal').addEventListener('click', e => {
@@ -3734,13 +3946,19 @@ document.addEventListener('DOMContentLoaded', () => {
     openRewardConfirm(Number(button.dataset.opportunity));
   });
   $('#btn-backup').addEventListener('click', toggleBackupMenu);
+  $('#btn-account').addEventListener('click', () => { closeBackupMenu(); openAccount(); });
   $('#btn-export').addEventListener('click', () => { closeBackupMenu(true); doExport(); });
   $('#btn-import').addEventListener('click', () => { closeBackupMenu(true); doImport(); });
+  $('#btn-menu-logout').addEventListener('click', () => { closeBackupMenu(); doLogout(); });
   document.addEventListener('pointerdown', e => {
     if (!e.target.closest('.backup-wrap')) closeBackupMenu();
+    if (!e.target.closest('.board-more-wrap')) closeBoardMoreMenu();
+    if (openCardMoreGid != null && !e.target.closest('.card-more-pop') && !e.target.closest('[data-card-more]')) closeCardMore();
   });
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape' && !$('#backup-menu').classList.contains('hidden')) closeBackupMenu(true);
+    if (e.key === 'Escape' && !$('#board-more-menu').classList.contains('hidden')) closeBoardMoreMenu(true);
+    if (e.key === 'Escape' && openCardMoreGid != null) closeCardMore();
   });
   $('#import-file').addEventListener('change', handleImportFile);
   $('#btn-projector').addEventListener('click', openProjector);
@@ -3754,9 +3972,19 @@ document.addEventListener('DOMContentLoaded', () => {
   document.addEventListener('keydown', noteInteraction, true);
   $('#board').addEventListener('pointerdown', onBoardPointerDown);
   $('#board').addEventListener('click', e => {
+    const moreBtn = e.target.closest('[data-card-more]');
+    if (moreBtn) { toggleCardMore(Number(moreBtn.dataset.cardMore)); return; }
+    const customBtn = e.target.closest('[data-card-custom]');
+    if (customBtn) { applyCardCustomScore(Number(customBtn.dataset.cardCustom)); return; }
     const card = e.target.closest('.group-card');
-    if (!card || state.dragActive || e.target.closest('button:not(.group-students-open)')) return;
+    if (!card || state.dragActive || e.target.closest('.card-more-pop') || e.target.closest('button:not(.group-students-open)')) return;
     openGroupStudents(Number(card.dataset.gid));
+  });
+  $('#board').addEventListener('keydown', e => {
+    if (e.key !== 'Enter') return;
+    const input = e.target.closest('.card-custom-input');
+    const card = e.target.closest('.group-card');
+    if (input && card) { e.preventDefault(); applyCardCustomScore(Number(card.dataset.gid)); }
   });
   const groupStudents = $('#group-students-modal');
   $('#group-students-close').addEventListener('click', () => groupStudents.close());

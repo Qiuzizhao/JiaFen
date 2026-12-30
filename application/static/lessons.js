@@ -9,12 +9,15 @@
     return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}:${p.second}`;
   };
   const visible = () => !$('#lessons-modal').classList.contains('hidden');
-  function close() {
-    if (s.busy || (s.dirty && !confirm('放弃尚未保存的课堂调整？'))) return;
+  function close({ silentView = false } = {}) {
+    if (s.busy || (s.dirty && !confirm('放弃尚未保存的课堂调整？'))) return false;
     s.request++; s.editing = false; s.dirty = false; previewVersion++; clearTimeout(previewTimer); drag=null; pan=null;
-    $('#lessons-modal').classList.add('hidden');
-    $('#btn-lessons').focus();
+    if (!silentView && typeof switchWorkspaceView === 'function') switchWorkspaceView('board', { force: true });
+    else $('#lessons-modal').classList.add('hidden');
+    if (!silentView) $('#btn-lessons').focus();
+    return true;
   }
+  window.closeLessonsView = close;
   async function load(selected = s.selected?.id) {
     if (!visible()) return;
     if (!$('#lessons-class').value) { s.list=[]; s.selected=null; s.overview=null; renderOverview(); renderCircles({}); renderDetail(); return; }
@@ -285,6 +288,9 @@
   }
   $('#btn-lessons').addEventListener('click', async () => {
     closeBackupMenu();
+    closeBoardMoreMenu();
+    if (visible()) { close(); return; }
+    if (typeof switchWorkspaceView === 'function' && !switchWorkspaceView('lessons')) return;
     s.ownerId = state.user?.id;
     $('#lessons-class').innerHTML = state.classes.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
     $('#lessons-class').value = String(state.currentClassId || state.classes[0]?.id || '');
@@ -293,8 +299,7 @@
     $('#lessons-modal').classList.remove('hidden');
     await load(null); $('#lessons-close').focus();
   });
-  $('#lessons-close').addEventListener('click', close);
-  $('#lessons-modal').addEventListener('click', e => { if (e.target === e.currentTarget) close(); });
+  $('#lessons-close').addEventListener('click', () => close());
   async function changeContext() {
     const restore=()=>{if(s.context){$('#lessons-class').value=s.context.classId;$('#lessons-month').value=s.context.month;}};
     if(s.busy||!$('#lessons-month').value){restore();return;}
@@ -483,7 +488,9 @@
       $('#lesson-settings-error').textContent = ''; $('#lesson-settings-modal').classList.remove('hidden');
     } catch (e) { $('#lessons-error').textContent = e.message; }
   });
+  $('#lesson-settings-close').addEventListener('click', () => $('#lesson-settings-modal').classList.add('hidden'));
   $('#lesson-settings-cancel').addEventListener('click', () => $('#lesson-settings-modal').classList.add('hidden'));
+  $('#lesson-settings-modal').addEventListener('click', e => { if (e.target === e.currentTarget) $('#lesson-settings-modal').classList.add('hidden'); });
   $('#lesson-settings-form').addEventListener('submit', async e => {
     e.preventDefault(); if (s.busy) return; setBusy(true);
     try {
@@ -526,17 +533,19 @@
     clearTimeout(timer); timer = setTimeout(() => load(), 100);
   });
   document.addEventListener('keydown', e => {
-    if(e.key==='Tab'&&visible()) {
-      const active=['lesson-split-modal','lesson-settings-modal','lesson-form-modal','lessons-modal'].map(id=>$('#'+id)).find(el=>!el.classList.contains('hidden'));
-      const items=[...active.querySelectorAll('button:not([disabled]),input:not([disabled]),select:not([disabled]),summary,[tabindex="0"]')].filter(el=>el.getClientRects().length);
-      const first=items[0],last=items.at(-1);
-      if(e.shiftKey&&(document.activeElement===first||!active.contains(document.activeElement))){e.preventDefault();last?.focus();}
-      else if(!e.shiftKey&&(document.activeElement===last||!active.contains(document.activeElement))){e.preventDefault();first?.focus();}
+    if(e.key==='Tab') {
+      const active=['lesson-split-modal','lesson-settings-modal','lesson-form-modal'].map(id=>$('#'+id)).find(el=>!el.classList.contains('hidden'));
+      if (active) {
+        const items=[...active.querySelectorAll('button:not([disabled]),input:not([disabled]),select:not([disabled]),summary,[tabindex="0"]')].filter(el=>el.getClientRects().length);
+        const first=items[0],last=items.at(-1);
+        if(e.shiftKey&&(document.activeElement===first||!active.contains(document.activeElement))){e.preventDefault();last?.focus();}
+        else if(!e.shiftKey&&(document.activeElement===last||!active.contains(document.activeElement))){e.preventDefault();first?.focus();}
+      }
     }
-    if (e.key !== 'Escape' || !visible()) return;
+    if (e.key !== 'Escape') return;
     if (!$('#lesson-split-modal').classList.contains('hidden')) return closeSplit();
     if (!$('#lesson-form-modal').classList.contains('hidden')) return closeForm();
     if (!$('#lesson-settings-modal').classList.contains('hidden')) return $('#lesson-settings-modal').classList.add('hidden');
-    close();
+    if (visible()) close();
   });
 })();
