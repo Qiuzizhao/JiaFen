@@ -19,6 +19,8 @@ function desktop() {
     sseConnected: true, handledSseEvents: new Set(), voiceCursor: null,
     CLIENT_ID: 'desktop', state: { authed: true, rewardOpen: false, classes: [{ id: 1, name: '班级' }] },
     Date, Set, URLSearchParams,
+    navigator: { onLine: true }, document: { hidden: false, dispatchEvent() {} }, CustomEvent: class {},
+    sessionVerified: true, dashboardRevision: 0, dataReady: true, activeScores: 0,
     setTimeout(fn) { retry = fn; return 1; },
     clearTimeout() {},
     EventSource: class {
@@ -254,4 +256,23 @@ test('浏览器取消尚未开始的语音时重试一次，正在念的语音�
   b.utterances[1].onerror({ error: 'interrupted' });
   b.timeout();
   assert.equal(b.utterances[2].text, '第二组加一分');
+});
+
+test('多次前台检查不抢占在途建连，网络断开时不重试，恢复后仅建一条连接', () => {
+  const d = desktop();
+  const check = () => vm.runInContext('recoverConnection()', d.context);
+  d.context.es.readyState = 0;
+  d.context.lastSseAttemptAt = Date.now() - 3000;
+  check(); check();
+  assert.equal(d.urls.length, 1);
+  d.context.es.onerror();
+  check();
+  assert.equal(d.urls.length, 1);
+  d.context.navigator.onLine = false;
+  d.reconnect();
+  check();
+  assert.equal(d.urls.length, 1);
+  d.context.navigator.onLine = true;
+  check(); check();
+  assert.equal(d.urls.length, 2);
 });

@@ -91,24 +91,26 @@ function loadSel(userId) {
   } catch (_) { return null; }
 }
 function selectClass(id) {
-  state.currentClassId = id;
-  saveSel();
-  if (getCurrentClass()) renderDashboard();
-  if (sessionVerified && dataReady) {
-    const userId = state.user.id;
-    // 同一页面连续选班时，按点击顺序保存，避免较早的请求最后写入。
-    classSelectionWrite = classSelectionWrite.then(async () => {
-      if (!sessionVerified || state.user?.id !== userId || state.currentClassId !== id) return;
-      try {
-        await api(CLASS_SELECTION_API, { method: 'PUT', body: { class_id: id }, keepalive: true });
-      } catch (error) {
-        if (state.user?.id === userId && state.currentClassId === id) {
-          alert('班级同步失败：' + error.message);
-        }
-      }
-    });
-  }
-  if (sessionVerified) void refresh();
+  // 下拉框的原生 change 已经改变了显示值。保存成功之前保持当前班级和记分目标一致。
+  renderMobileClassSelect();
+  if (!allowOperation()) return;
+  const user = state.user;
+  classSelectionWrite = classSelectionWrite.then(async () => {
+    if (state.user !== user || !sessionVerified) return;
+    try {
+      const result = await api(CLASS_SELECTION_API, { method: 'PUT', body: { class_id: id }, keepalive: true });
+      if (result.ok !== true) throw new Error('未收到选班确认');
+      if (state.user !== user || !sessionVerified) return;
+      state.currentClassId = id;
+      saveSel();
+      renderDashboard();
+    } catch (error) {
+      if (state.user !== user || !sessionVerified) return;
+      renderMobileClassSelect();
+      alert('班级同步失败：' + error.message);
+    }
+    void refresh();
+  });
 }
 function getCurrentClass() { return state.classes.find(c => c.id === state.currentClassId) || null; }
 function findGroup(gid) {
@@ -665,6 +667,18 @@ function localStamp() {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 
+const blockedMessage = '当前未连接，该操作未生效。正在尝试重连，请连接恢复后重试。';
+function allowOperation(showAlert = true) {
+  if (sessionVerified && dataReady && connectionHealthy()) return true;
+  recoverConnection();
+  if (window.ReactNativeWebView) {
+    window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'operation-blocked' }));
+  } else if (showAlert) {
+    alert(blockedMessage);
+  }
+  return false;
+}
+
 async function api(path, opts = {}) {
   const cfg = { ...opts, headers: { ...(opts.headers || {}) } };
   if (cfg.body && typeof cfg.body !== 'string') {
@@ -672,29 +686,55 @@ async function api(path, opts = {}) {
     cfg.headers['Content-Type'] = 'application/json';
   }
   const mutating = (cfg.method || 'GET').toUpperCase() !== 'GET' && !path.endsWith('/preview');
-  const authRequest = /^\/api\/(login|logout)(?:[?#]|$)/.test(path);
-  if (mutating && !authRequest && (!sessionVerified || !dataReady)) {
-    if (window.ReactNativeWebView) {
-      window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'operation-blocked' }));
-    }
-    throw new Error('当前未连接，该操作未生效。正在尝试重连，请连接恢复后重试。');
-  }
+  const authRequest = /^\/(?:jiafen\/)?api\/(login|logout|register)(?:[?#]|$)/.test(path);
+  if (mutating && !authRequest && !allowOperation(false)) throw new Error(blockedMessage);
+  const scoring = mutating && /^\/(?:jiafen\/)?api\/(?:classes\/\d+\/)?score$/.test(path);
+  const owner = state.user;
+  const stream = es;
   if (mutating) { pendingOps++; renderSyncStatus(); }
-  const controller = !mutating && !cfg.signal ? new AbortController() : null;
+  if (scoring) {
+    // 多个记分响应可能乱序，最后一次返回后再核对一次。
+    if (activeScores) refreshQueued = true;
+    activeScores++;
+    dashboardRevision++;
+  }
+  const controller = (!mutating || scoring || path === CLASS_SELECTION_API) && !cfg.signal ? new AbortController() : null;
   const timeout = controller ? setTimeout(() => controller.abort(), 8000) : null;
   if (controller) cfg.signal = controller.signal;
   let succeeded = false;
   try {
-    const res = await fetch(path, cfg);
-    if (res.status === 401) { showLogin(); throw new Error('未登录'); }
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || '请求失败');
+    let res, data;
+    try {
+      res = await fetch(path, cfg);
+      if (res.status !== 401) data = await res.json();
+      if (res.ok && scoring && data?.ok !== true) throw new Error('未收到记分确认');
+    } catch (error) {
+      // 响应丢失时服务器可能已经入账。只核对数据，绝不重发记分。
+      if (!scoring || owner !== state.user) throw error;
+      if (es === stream) {
+        disconnectStream();
+        recoverConnection();
+      }
+      throw new Error('未收到记分确认，正在重新同步。请先核对记分记录，避免重复操作。');
+    }
+    if (res.status === 401) {
+      if (owner === state.user) showLogin();
+      throw new Error('未登录');
+    }
+    if (!res.ok) throw new Error(data?.error || '请求失败');
     succeeded = true;
     return data;
   } finally {
     if (timeout !== null) clearTimeout(timeout);
+    if (scoring) {
+      activeScores--;
+      if (!activeScores && refreshQueued && !refreshing && sessionVerified) {
+        refreshQueued = false;
+        void refresh();
+      }
+    }
     if (mutating) { pendingOps--; renderSyncStatus(); }
-    if (mutating && succeeded && path !== CLASS_SELECTION_API && !path.startsWith('/api/conduct/')) {
+    if (mutating && succeeded && !authRequest && path !== CLASS_SELECTION_API && !path.startsWith('/api/conduct/')) {
       scheduleStartupSnapshot();
       document.dispatchEvent(new Event('jiafen:lessons'));
       scheduleMonthlyLeaderboardRefresh();
@@ -713,11 +753,7 @@ function showLogin() {
   clearStartupSnapshot();
   sessionVerified = false;
   dataReady = false;
-  sseConnected = false;
-  if (es) es.close();
-  es = null;
-  clearTimeout(sseRetry);
-  sseRetry = null;
+  disconnectStream();
   sseCursor = '';
   lastSeq = 0;
   handledSseEvents.clear();
@@ -1370,6 +1406,9 @@ function prependHistoryLocal(entry) {
   renderHistory();
 }
 
+// 登录、重连、记分或收到其他设备的变更后，旧请求不能再覆盖当前分数和历史。
+let dashboardRevision = 0;
+let activeScores = 0;
 let refreshing = false;
 let refreshQueued = false;
 let lastRefreshAt = 0;
@@ -1407,7 +1446,7 @@ function saveStartupSnapshot(user, classes, history) {
 function scheduleStartupSnapshot() {
   // 等调用方处理完服务器响应再保存，不把未确认的乐观加分写进启动快照。
   setTimeout(() => {
-    if (sessionVerified && dataReady && !pendingOps && !pendingDeltas.size) {
+    if (sessionVerified && dataReady && !pendingOps && !pendingDeltas.size && !refreshQueued && !refreshing) {
       saveStartupSnapshot(state.user, state.classes, state.history);
     }
   }, 0);
@@ -1434,8 +1473,7 @@ function showStartupSnapshot(saved) {
 }
 
 // 还没得到服务端确认的加减分：gid -> 净增量。
-// 后台对账（refresh）拉到的数据如果比这次点击旧，就把这个增量补回去，
-// 否则表现就是「刚点的分被刷回去了，像没生效」。
+// 服务器确认一次记分后，界面仍保留其他尚未完成的点击。
 const pendingDeltas = new Map();
 function addPendingDelta(gid, delta) {
   pendingDeltas.set(gid, (pendingDeltas.get(gid) || 0) + delta);
@@ -1448,9 +1486,11 @@ function dropPendingDelta(gid, delta) {
 }
 async function refresh() {
   // 已有请求在跑时排队一次，而不是直接丢弃（连点时不再漏掉最新状态）
-  if (refreshing) { refreshQueued = true; return; }
+  if (!sessionVerified) return;
+  if (refreshing || activeScores) { refreshQueued = true; return; }
   if (state.dragActive) { state.pendingRefresh = true; return; }
   refreshing = true;
+  const revision = dashboardRevision;
   const requestedUser = state.user;
   const requestedClassId = state.currentClassId;
   try {
@@ -1459,18 +1499,14 @@ async function refresh() {
       api('/api/history'),
     ]);
     // 退出或切换账号后，不能把旧请求的结果画到新账号的界面。
-    if (!sessionVerified || !state.user || state.user.id !== requestedUser?.id) return;
+    if (!sessionVerified || !state.user || state.user !== requestedUser) return;
+    if (revision !== dashboardRevision) { refreshQueued = true; return; }
+    if (!Array.isArray(classes) || !Array.isArray(history)) return;
     saveStartupSnapshot(state.user, classes, history);
     state.classes = classes;
     state.history = history;
     if (state.currentClassId === requestedClassId && !getCurrentClass()) state.currentClassId = null;
     saveSel();
-    if (pendingDeltas.size) {
-      state.classes.forEach(c => c.groups.forEach(g => {
-        const d = pendingDeltas.get(g.id);
-        if (d) g.score += d;
-      }));
-    }
     lastRefreshAt = Date.now();
     dataReady = true;
     scheduleMonthlyLeaderboardRefresh();
@@ -1487,16 +1523,22 @@ async function refresh() {
 
 // 切回本页/重新聚焦时对账一次，避免长时间不刷新造成状态漂移
 function reconcileIfStale() {
-  if (!state.authed) return;
-  if ((!sseConnected && !sseRetry && Date.now() - lastSseAttemptAt > 2500) || sseIsStalled()) openSSE();
+  recoverConnection();
+  if (!state.authed || !connectionHealthy() || !dataReady) return;
   // 手正在屏幕上操作时先别刷，否则重建会把「按下的那一次点击」吞掉
   if (Date.now() - lastInteractAt < 1500) return;
   if (Date.now() - lastRefreshAt > 20000) refresh();
 }
 
 // ---------------- 操作 ----------------
-// 记分：先本地立即生效（点击零延迟），再发请求；失败回滚
+// 播报设备故障不能触发记分失败的回滚逻辑。
+function announceConfirmedScore(label, delta) {
+  try { announceScore(label, delta); } catch (error) { console.warn('记分已保存，语音播报失败', error); }
+}
+
+// 记分：先在界面显示变动，服务器确认后再播报。
 async function addScore(gid, delta, reason = '', studentId = null) {
+  if (!allowOperation()) return;
   const g = findGroup(gid);
   if (!g) { alert('小组不存在，请刷新页面'); return; }
   const student = studentId === null ? null : findStudent(studentId);
@@ -1515,14 +1557,14 @@ async function addScore(gid, delta, reason = '', studentId = null) {
     addPendingDelta(gid, delta);
     setGroupScore(gid, prev + delta);
   }
-  announceScore(g.name + (student?.stu.name || ''), delta);
   try {
     const res = await api('/api/score', {
       method: 'POST',
       body: { group_id: gid, delta, reason, client: CLIENT_ID, ...(student ? { student_id: studentId } : {}) },
     });
     const stillPending = student ? (pendingDeltas.get(gid) || 0) : dropPendingDelta(gid, delta);
-    if (state.user?.id !== user?.id) return;
+    if (state.user !== user) return;
+    announceConfirmedScore(g.name + (student?.stu.name || ''), delta);
     if (typeof res.score === 'number' && res.applies_to_group !== false) setGroupScore(gid, res.score + stillPending);
     if (student) setPersonalScore(studentId, res.student_score);
     const cls = findClassOfGroup(gid);
@@ -1535,7 +1577,7 @@ async function addScore(gid, delta, reason = '', studentId = null) {
     });
   } catch (e) {
     if (!student) dropPendingDelta(gid, delta);
-    if (state.user?.id !== user?.id) return;
+    if (state.user !== user) return;
     if (!student) setGroupScore(gid, (findGroup(gid)?.score ?? prev + delta) - delta);
     if (student) void syncClassRoster(student.cls.id);
     alert(e.message);
@@ -1548,6 +1590,8 @@ async function addScore(gid, delta, reason = '', studentId = null) {
 }
 // 全班加减分：本班每个小组同时加减同一个分值
 async function addClassScore(delta, reason = '') {
+  if (!allowOperation()) return;
+  const user = state.user;
   const cls = getCurrentClass();
   if (!cls) { alert('请先选择班级'); return; }
   if (!cls.groups.length) { alert('这个班级还没有小组'); return; }
@@ -1555,13 +1599,14 @@ async function addClassScore(delta, reason = '') {
   cls.groups.forEach(g => addPendingDelta(g.id, delta));
   cls.groups.forEach(g => setGroupScore(g.id, g.score + delta, false));
   refreshScoreViews();
-  announceScore('全班', delta);
   try {
     const res = await api('/api/classes/' + cls.id + '/score', {
       method: 'POST',
       body: { delta, reason, client: CLIENT_ID },
     });
     cls.groups.forEach(g => dropPendingDelta(g.id, delta));
+    if (state.user !== user) return;
+    announceConfirmedScore('全班', delta);
     if (Array.isArray(res.scores)) {
       setGroupScores(res.scores.map(s => ({ id: s.id, score: s.score + (pendingDeltas.get(s.id) || 0) })));
     }
@@ -1575,6 +1620,7 @@ async function addClassScore(delta, reason = '') {
     entries.reverse().forEach(prependHistoryLocal);
   } catch (e) {
     cls.groups.forEach(g => dropPendingDelta(g.id, delta));
+    if (state.user !== user) return;
     prev.forEach(p => setGroupScore(p.id, p.score, false));
     refreshScoreViews();
     alert(e.message);
@@ -1810,8 +1856,6 @@ async function doLogin() {
 async function doLogout() {
   closeAccount();   // 退出入口在账号弹窗里，顺手把弹窗关掉
   try { await api('/api/logout', { method: 'POST' }); } catch (e) {}
-  if (es) es.close();
-  state.authed = false;
   showLogin();
 }
 
@@ -1852,8 +1896,10 @@ async function saveMyPassword() {
 async function saveProfile() {
   const display_name = $('#profile-name').value.trim();
   try {
+    const user = state.user;
     const res = await api('/api/me/profile', { method: 'POST', body: { display_name } });
-    state.user = { ...state.user, display_name: res.display_name };
+    if (!user || user !== state.user) return;
+    user.display_name = res.display_name;
     renderAccount();
     openAccount();
     $('#account-err').textContent = '显示名已更新';
@@ -1874,7 +1920,7 @@ let pendingOps = 0;
 
 function renderSyncStatus() {
   let cls = 'synced', text = '已同步', title = '实时同步已连接';
-  if (!sseConnected || !sessionVerified || !dataReady) { cls = 'offline'; text = '未同步'; title = '正在后台连接并核对数据，当前显示的内容可能尚未更新'; }
+  if (!sessionVerified || !dataReady || !connectionHealthy()) { cls = 'offline'; text = '未同步'; title = '正在后台连接并核对数据，当前显示的内容可能尚未更新'; }
   else if (pendingOps > 0) { cls = 'syncing'; text = '同步中…'; title = '正在保存到服务器'; }
   document.querySelectorAll('.sync-status').forEach(el => {
     el.className = 'sync-status ' + cls;
@@ -1895,10 +1941,39 @@ function sseIsStalled() {
   return Date.now() - Math.max(lastSseAt, lastSseAttemptAt) > 35000;
 }
 
+function connectionHealthy() {
+  return navigator.onLine !== false && sseConnected && es?.readyState === 1 && !sseIsStalled();
+}
+
+function disconnectStream() {
+  clearTimeout(sseRetry);
+  sseRetry = null;
+  if (es) es.close();
+  es = null;
+  sseConnected = false;
+  dashboardRevision++;
+  renderSyncStatus();
+}
+
+// 定时器、页面交互、前后台切换和原生壳共用同一个重连入口。
+function recoverConnection() {
+  if (document.hidden || navigator.onLine === false) return;
+  if (!sessionVerified) {
+    if (state.user && startupCheckingEnabled && Date.now() - lastSessionAttemptAt >= 5000) void verifyStartupSession();
+    return;
+  }
+  if (!state.authed || sseRetry || connectionHealthy()) return;
+  // 正在建连时，触摸、聚焦和唤醒信号都不能抢先关闭这条连接。
+  if (es && es.readyState !== 2 && Date.now() - lastSseAttemptAt < 15000) return;
+  openSSE();
+}
+
 function openSSE() {
   clearTimeout(sseRetry);
   sseRetry = null;
   if (es) es.close();
+  sseConnected = false;
+  renderSyncStatus();
   lastSseAttemptAt = Date.now();
   const query = new URLSearchParams({ voice_after: String(voiceCursor ?? 'latest') });
   if (sseCursor) query.set('after', sseCursor);
@@ -1912,6 +1987,8 @@ function openSSE() {
   source.addEventListener('connected', (ev) => {
     if (source !== es) return;
     rememberCursor(ev);
+    dashboardRevision++;
+    dataReady = false;
     sseConnected = true;
     renderSyncStatus();
     let d = {};
@@ -1937,6 +2014,8 @@ function openSSE() {
     }
     sseConnected = true;
     renderSyncStatus();
+    dashboardRevision++;
+    if (activeScores && data.client !== CLIENT_ID) refreshQueued = true;
     handleRemoteUpdate(data);
     scheduleStartupSnapshot();
     if (needsReconcile) refresh();
@@ -1974,25 +2053,25 @@ function openSSE() {
   source.onerror = () => {
     if (source !== es) return;
     // 浏览器可能已读到事件编号，但尚未把事件交给页面。用页面处理到的编号重连。
-    source.close();
-    es = null;
-    sseConnected = false;
-    renderSyncStatus();
+    disconnectStream();
+    if (navigator.onLine === false || document.hidden) return;
     sseRetry = setTimeout(() => {
       sseRetry = null;
-      if (state.authed && !es) openSSE();
+      recoverConnection();
     }, 2000);
   };
 }
 
 function startSseWatchdog() {
   if (sseWatchdog) return;
-  sseWatchdog = setInterval(() => {
-    if (document.hidden || !state.authed || !sseIsStalled()) return;
-    openSSE();
-    refresh();
-  }, 5000);
+  sseWatchdog = setInterval(recoverConnection, 5000);
+  window.addEventListener('offline', disconnectStream);
+  document.addEventListener('touchstart', recoverConnection, { passive: true });
+  document.addEventListener('scroll', recoverConnection, { passive: true, capture: true });
 }
+
+// 新版 App 仅转发前台检查，不再单独重建 EventSource 或包装记分函数。
+window.jiafenRecoverConnection = recoverConnection;
 
 // 只同步一个班的名单（别的设备加/改/删/排序时用），不重建记分板和历史
 async function syncClassRoster(cid) {
@@ -2109,14 +2188,16 @@ async function bootstrap(currentClassId = null) {
   renderDashboard();
   renderSyncStatus();
   restoreScoreVoiceState();
-  openSSE();
   startSseWatchdog();
+  recoverConnection();
   void refresh();
 }
 let checkingSession = false;
+let lastSessionAttemptAt = 0;
 async function verifyStartupSession() {
   if (!startupCheckingEnabled || checkingSession || sessionVerified || document.hidden) return;
   checkingSession = true;
+  lastSessionAttemptAt = Date.now();
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8000);
   try {

@@ -139,3 +139,107 @@ test('损坏的缓存不会白屏，仍可完成后台验证和数据同步', as
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('重连对账完成前拦截记分，迟到的旧查询不能回写分数、历史或启动缓存', async () => {
+  const f = await fixture();
+  const { page } = f;
+  let release;
+  try {
+    f.allowAuth(); f.allowData();
+    await page.waitForFunction(() => dataReady && sseConnected && !refreshing);
+    let current = 20, history = [];
+    await page.route('**/api/classes', r => r.fulfill({ json: classes(1, current) }));
+    await page.route('**/api/history', r => r.fulfill({ json: history }));
+    async function holdClasses() {
+      const gate = new Promise(resolve => { release = resolve; });
+      const called = Promise.withResolvers();
+      await page.route('**/api/classes', async route => {
+        const old = classes(1, current);
+        called.resolve();
+        await gate;
+        await route.fulfill({ json: old });
+      }, { times: 1 });
+      return called;
+    }
+    const first = await holdClasses();
+    await page.evaluate(() => { disconnectStream(); recoverConnection(); });
+    await first.promise;
+    assert.equal(await page.innerText('#sync-status'), '未同步');
+    await page.evaluate(() => addScore(1, 1));
+    assert.deepEqual(f.writes, []);
+    release();
+    await page.waitForFunction(() => dataReady && !refreshing);
+    const second = await holdClasses();
+    await page.evaluate(() => { void refresh(); });
+    await second.promise;
+    await page.evaluate(() => addScore(1, 1));
+    assert.equal(await page.evaluate(() => findGroup(1).score), 21);
+    current = 21;
+    history = [{ id: 12, group_id: 1, group_name: '小组1', delta: 1, created_at: '2026-11-10 10:00:00' }];
+    release();
+    await page.waitForFunction(() => !refreshing);
+    assert.deepEqual(await page.evaluate(() => [
+      findGroup(1).score, state.history[0].id,
+      JSON.parse(localStorage.getItem('jiafen.startup.data.v1.1')).classes[0].groups[0].score,
+    ]), [21, 12, 21]);
+    assert.deepEqual(f.writes, ['/api/score']);
+    assert.deepEqual(f.errors, []);
+  } finally { release?.(); await f.close(); }
+});
+
+test('记分收到确认才播报，拒绝、断网和未确认的写入均不播报或重发', async () => {
+  const f = await fixture();
+  const { page } = f;
+  try {
+    f.allowAuth(); f.allowData();
+    await page.waitForFunction(() => dataReady && sseConnected && !refreshing);
+    await page.evaluate(() => {
+      window.spoken = [];
+      announceScore = (...args) => window.spoken.push(args);
+    });
+    let calls = 0;
+    await page.route('**/api/score', async route => {
+      calls++;
+      assert.equal(await page.evaluate(() => window.spoken.length), 0);
+      if (calls === 1) return route.abort('internetdisconnected');
+      return route.fulfill({ json: { ok: true, score: 21, transaction_id: 1 } });
+    });
+    await page.route('**/api/classes/1/score', r => r.fulfill({ status: 409, json: { error: '拒绝' } }));
+    await page.evaluate(() => addClassScore(-1));
+    await page.evaluate(() => addScore(1, 1));
+    await page.waitForFunction(() => dataReady && sseConnected && !refreshing);
+    assert.equal(calls, 1);
+    assert.match(f.dialogs.at(-1), /核对记分记录/);
+    assert.deepEqual(await page.evaluate(() => [findGroup(1).score, ...window.spoken]), [20]);
+    await page.evaluate(() => addScore(1, 1));
+    assert.deepEqual(await page.evaluate(() => window.spoken), [['小组1', 1]]);
+    assert.equal(calls, 2);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('断线或选班保存失败时，记分目标、下拉框和本地缓存均保留原班级', async () => {
+  const f = await fixture();
+  const { page } = f;
+  try {
+    await page.route('**/api/classes', r => r.fulfill({ json: [...classes(1, 20), ...classes(2, 8)] }));
+    f.allowAuth(); f.allowData();
+    await page.waitForFunction(() => dataReady && sseConnected && !refreshing);
+    const selection = () => page.evaluate(() => [
+      state.currentClassId, document.querySelector('#mobile-class-select').value, loadSel(1),
+    ]);
+    await page.context().setOffline(true);
+    await page.waitForFunction(() => !sseConnected);
+    await page.selectOption('#mobile-class-select', '2');
+    assert.deepEqual(await selection(), [1, '1', 1]);
+    assert.deepEqual(f.writes, []);
+    await page.context().setOffline(false);
+    await page.waitForFunction(() => dataReady && sseConnected && !refreshing);
+    await page.route('**/api/me/current-class', r => r.fulfill({ status: 404, json: { error: '班级不存在' } }));
+    await page.selectOption('#mobile-class-select', '2');
+    await page.evaluate(() => classSelectionWrite);
+    assert.deepEqual(await selection(), [1, '1', 1]);
+    assert.match(f.dialogs.at(-1), /班级不存在/);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
