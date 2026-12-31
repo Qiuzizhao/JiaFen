@@ -1813,10 +1813,19 @@ function toggleBoardMoreMenu() {
   $('#btn-board-more').setAttribute('aria-expanded', String(opening));
 }
 
+// Android WebView 无法直接下载 blob。只在支持该协议的 App 中调用系统分享。
+function shareAndroidFile(format, content) {
+  if (!inAndroidApp()) return false;
+  globalThis.ReactNativeWebView.postMessage(JSON.stringify({ type: 'share-file', format, content }));
+  return true;
+}
+
 async function doExport() {
   try {
     const data = await api('/api/export');
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const json = JSON.stringify(data, null, 2);
+    if (shareAndroidFile('json', json)) return;
+    const blob = new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -2313,7 +2322,26 @@ function restoreScoreVoiceState() {
   } catch (_) {}
 }
 
+// 安卓只替换朗读设备。排队、游标、超时和去重仍由同一套逻辑负责。
+function inAndroidApp() {
+  return navigator.userAgent?.includes('JiaFenAndroid/1') && !!globalThis.ReactNativeWebView;
+}
+let nativeVoiceId = 0;
+function nativeVoiceEvent(id, event) {
+  if (!activeVoice || activeVoice.nativeId !== id) return;
+  const u = activeVoice.utterance;
+  if (event === 'start') u.onstart();
+  else if (event === 'done') u.onend();
+  else u.onerror({ error: 'synthesis-failed' });
+}
+function cancelVoice(playback) {
+  if (playback.nativeId) {
+    globalThis.ReactNativeWebView.postMessage(JSON.stringify({ type: 'stop-speech', id: playback.nativeId }));
+  } else speechSynthesis.cancel();
+}
+
 function voiceSupported() {
+  if (inAndroidApp()) return true;
   return typeof speechSynthesis !== 'undefined' && typeof SpeechSynthesisUtterance !== 'undefined';
 }
 
@@ -2354,18 +2382,21 @@ function drainVoiceQueue() {
   while (voiceQueue.length && !voiceQueue[0].voiceId && Date.now() - voiceQueue[0].at > VOICE_MAX_AGE) voiceQueue.shift();
   if (!voiceQueue.length) return;
   const job = voiceQueue.shift();
-  const u = new SpeechSynthesisUtterance(job.text);
-  u.lang = 'zh-CN';
-  const v = !job.retried && pickVoice();
-  if (v) u.voice = v;
-  u.rate = 1.1;
-  const playback = { timer: null, job, started: false };
+  const nativeId = inAndroidApp() ? ++nativeVoiceId : 0;
+  const u = nativeId ? {} : new SpeechSynthesisUtterance(job.text);
+  if (!nativeId) {
+    u.lang = 'zh-CN';
+    const v = !job.retried && pickVoice();
+    if (v) u.voice = v;
+    u.rate = 1.1;
+  }
+  const playback = { timer: null, job, started: false, nativeId, utterance: u };
   activeVoice = playback;
   const finish = (error, cancel = false) => {
     if (activeVoice !== playback) return;
     clearTimeout(playback.timer);
     activeVoice = null;
-    if (cancel) speechSynthesis.cancel();
+    if (cancel) cancelVoice(playback);
     if (error === 'not-allowed' && !playback.started) {
       voiceNeedsGesture = true;
       voiceQueue.unshift(job);
@@ -2396,6 +2427,10 @@ function drainVoiceQueue() {
   u.onerror = (event) => finish(event.error || 'synthesis-failed');
   playback.timer = setTimeout(() => finish('timeout', true), 5000);
   try {
+    if (nativeId) {
+      globalThis.ReactNativeWebView.postMessage(JSON.stringify({ type: 'speak', id: nativeId, text: job.text }));
+      return;
+    }
     if (speechSynthesis.paused) speechSynthesis.resume();
     speechSynthesis.speak(u);
   } catch (_) { finish('synthesis-failed', true); }
@@ -2413,9 +2448,10 @@ function clearVoiceQueue() {
   clearTimeout(voiceResumeTimer);
   voiceResumeTimer = null;
   if (!activeVoice) return;
-  clearTimeout(activeVoice.timer);
+  const playback = activeVoice;
+  clearTimeout(playback.timer);
   activeVoice = null;
-  speechSynthesis.cancel();
+  cancelVoice(playback);
 }
 
 function unlockVoiceOnInteraction(event) {
@@ -3498,6 +3534,7 @@ function rosterExport() {
   if (!rows.length) { rosterMsg('名单还是空的，先导入或添加学生'); return; }
   const cell = (v) => (/[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v);
   const csv = '\ufeff' + '小组,姓名\n' + rows.map(r => r.map(cell).join(',')).join('\n');
+  if (shareAndroidFile('csv', csv)) return;
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

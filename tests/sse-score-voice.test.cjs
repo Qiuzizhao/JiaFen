@@ -147,7 +147,7 @@ test('实时记分和数据库补播共享游标，同一个记分只播一次',
   ]);
 });
 
-function browserVoice({ activated = true, storage = new Map() } = {}) {
+function browserVoice({ android = false, activated = true, storage = new Map() } = {}) {
   const utterances = [];
   const timers = new Map();
   const controls = { classList: { toggle() {} } };
@@ -169,9 +169,16 @@ function browserVoice({ activated = true, storage = new Map() } = {}) {
     clearTimeout(id) { timers.delete(id); },
     $: () => controls,
   });
+  if (android) {
+    context.navigator.userAgent = 'Android JiaFenApp/1.0.5 JiaFenAndroid/1';
+    context.ReactNativeWebView = { postMessage: msg => utterances.push(JSON.parse(msg)) };
+    delete context.speechSynthesis;
+    delete context.SpeechSynthesisUtterance;
+  }
   vm.runInContext(voice, context);
   return {
     utterances,
+    native: (id, event) => context.nativeVoiceEvent(id, event),
     controls,
     speak: (text, id) => {
       if (id) context.voiceCursor = id;
@@ -275,4 +282,18 @@ test('多次前台检查不抢占在途建连，网络断开时不重试，恢�
   d.context.navigator.onLine = true;
   check(); check();
   assert.equal(d.urls.length, 2);
+});
+
+test('安卓系统语音按确认顺序播放，忽略旧回调，静音取消当前朗读', () => {
+  const a = browserVoice({ android: true });
+  a.speak('第一组加一分', 1);
+  a.speak('第二组扣一分', 2);
+  assert.deepEqual(a.utterances, [{ type: 'speak', id: 1, text: '第一组加一分' }]);
+  a.native(1, 'start');
+  a.native(1, 'done');
+  a.native(1, 'done');
+  assert.deepEqual(a.utterances[1], { type: 'speak', id: 2, text: '第二组扣一分' });
+  a.toggle();
+  a.native(2, 'error');
+  assert.deepEqual(a.utterances.slice(2), [{ type: 'stop-speech', id: 2 }]);
 });
