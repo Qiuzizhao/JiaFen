@@ -30,6 +30,11 @@ test('手机密度、窄屏和横屏安全区变化时，导航与记分按钮�
     await page.addInitScript(() => localStorage.setItem('jiafen.currentClassId', '1'));
     await page.goto(url);
     await page.waitForSelector('.group-card');
+    const selection = (target, selector) =>
+      target.locator(selector).first().evaluate(el => getComputedStyle(el).userSelect);
+    assert.equal(await selection(page, '.brand'), 'none');
+    assert.equal(await selection(page, '#login-name'), 'text');
+    assert.equal(await selection(page, 'textarea'), 'text');
     const device = await page.context().newCDPSession(page);
     async function measure(width, height, dpr, inset = 0) {
       await device.send('Emulation.setDeviceMetricsOverride', {
@@ -74,6 +79,15 @@ test('手机密度、窄屏和横屏安全区变化时，导航与记分按钮�
     await page.tap('#btn-conduct');
     await page.waitForSelector('#conduct-mobile-nav');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+    assert.equal(await selection(page, '#conduct-title'), 'none');
+
+    // 外接鼠标时 App 仍应防误选，普通桌面浏览器保留选词。
+    const desktop = await browser.newPage();
+    await desktop.goto(url);
+    assert.notEqual(await selection(desktop, '.brand'), 'none');
+    await desktop.evaluate(() => document.documentElement.classList.add('jiafen-app-shell'));
+    assert.equal(await selection(desktop, '.brand'), 'none');
+    assert.equal(await selection(desktop, '#login-name'), 'text');
   } finally {
     await browser?.close();
     server.kill();

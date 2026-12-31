@@ -33,6 +33,25 @@ body {
   touch-action: manipulation;
 }
 
+/* 触屏和 App 内长按、滑动时避免误选文字，保留表单的选词和粘贴菜单。 */
+@media (hover: none), (pointer: coarse) {
+  body {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+}
+html.jiafen-app-shell body {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+input, textarea, [contenteditable]:not([contenteditable="false"]) {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
 .hidden { display: none !important; }
 .muted { color: var(--muted); }
 .err { color: var(--down); min-height: 1.2em; margin: 8px 0 0; }
