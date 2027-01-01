@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" fill="none">
+  <defs>
+    <linearGradient id="wash" x2="0" y2="1">
+      <stop stop-color="#def3df" stop-opacity=".58"/>
+      <stop offset="1" stop-color="#e7f7ec" stop-opacity=".18"/>
+    </linearGradient>
+    <g id="leaf">
+      <path fill="currentColor" d="M0 0Q-31-28 0-72C3-53 40-22 0 0Z"/>
+      <path stroke="#fff" stroke-opacity=".76" stroke-width="1.6" d="M0 0Q5-20 0-54"/>
+    </g>
+    <g id="sprig">
+      <path stroke="#8ec7a4" stroke-width="2" d="M0 5Q-7-75 44-147"/>
+      <use href="#leaf" transform="translate(4 -43) rotate(-32) scale(.94)" color="#afe0bd"/>
+      <use href="#leaf" transform="translate(6 -51) rotate(62) scale(.86)" color="#83cead"/>
+      <use href="#leaf" transform="translate(17 -89) rotate(-19) scale(.72)" color="#a4d9a9"/>
+      <use href="#leaf" transform="translate(21 -97) rotate(66) scale(.68)" color="#c4e697"/>
+      <use href="#leaf" transform="translate(40 -141) rotate(34) scale(.79)" color="#87cca2"/>
+    </g>
+    <g id="flower">
+      <path fill="#fff" stroke="#e6ecd7" d="M-5-6C-8-21 8-21 5-6C18-15 23 1 8 3C21 14 4 22 0 9C-4 22-21 14-8 3C-23 1-18-15-5-6Z"/>
+      <circle r="5.5" fill="#f5cb64"/>
+    </g>
+    <g id="buds" stroke="#a7d1a0" stroke-width="1.6">
+      <path d="M0 0Q10-76 69-112M22-66Q30-100 23-119M37-82Q56-93 78-91"/>
+      <g fill="#c4dd83" stroke="none">
+        <circle cx="69" cy="-112" r="5"/><circle cx="23" cy="-119" r="4"/><circle cx="78" cy="-91" r="4"/>
+      </g>
+    </g>
+  </defs>
+
+  <svg width="100%" height="100%" viewBox="0 0 1440 300" preserveAspectRatio="none">
+    <path fill="url(#wash)" d="M0 159C224 163 285 292 681 273S1145 222 1440 155V300H0Z"/>
+    <path fill="#d5f1e3" opacity=".45" d="M0 225C402 194 801 370 1197 244Q1328 211 1440 221V300H0Z"/>
+  </svg>
+
+  <!-- 两侧枝叶独立缩放，窄屏保留完整的边角图案。 -->
+  <svg width="54%" height="100%" viewBox="0 0 420 280" preserveAspectRatio="xMinYMax meet">
+    <g opacity=".72">
+      <use href="#sprig" transform="translate(-14 285) rotate(5) scale(1.24)"/>
+      <use href="#buds" transform="translate(64 293) rotate(3) scale(1.2)"/>
+      <use href="#sprig" transform="translate(88 312) rotate(44) scale(1.08)"/>
+      <use href="#leaf" transform="translate(42 297) rotate(-45) scale(1.85)" color="#7acaa2"/>
+      <use href="#leaf" transform="translate(35 297) rotate(27) scale(1.42)" color="#b1df83"/>
+      <path stroke="#8dc694" stroke-width="2" d="M77 286Q73 225 51 192M180 291Q201 263 228 257"/>
+      <use href="#flower" transform="translate(51 192) rotate(18) scale(1.1)"/>
+      <use href="#flower" transform="translate(228 257) rotate(-16) scale(.7)"/>
+      <use href="#leaf" transform="translate(261 288) rotate(63) scale(.94)" color="#b6e293"/>
+      <use href="#leaf" transform="translate(167 140) rotate(38) scale(.48)" color="#c2e4a1"/>
+      <circle cx="118" cy="90" r="4" fill="#b5dfb0"/>
+      <circle cx="256" cy="175" r="4" fill="#acdcb6"/>
+      <circle cx="329" cy="238" r="3" fill="#e9cd73"/>
+    </g>
+  </svg>
+
+  <svg x="46%" width="54%" height="100%" viewBox="0 0 420 280" preserveAspectRatio="xMaxYMax meet">
+    <g opacity=".72">
+      <use href="#buds" transform="translate(385 285) scale(-1.28 1.28) rotate(7)"/>
+      <use href="#sprig" transform="translate(417 305) scale(-1.18 1.18) rotate(25)"/>
+      <use href="#sprig" transform="translate(288 309) scale(-.89 .89) rotate(51)"/>
+      <use href="#leaf" transform="translate(430 228) rotate(-18) scale(1.85)" color="#bbdf8c"/>
+      <use href="#leaf" transform="translate(414 303) rotate(-53) scale(1.8)" color="#81cfa0"/>
+      <use href="#leaf" transform="translate(322 296) rotate(-45) scale(1.24)" color="#b8df84"/>
+      <path stroke="#88c39d" stroke-width="2" d="M271 284Q268 216 236 186M348 288Q341 246 358 219"/>
+      <use href="#flower" transform="translate(236 186) rotate(-12) scale(.92)"/>
+      <use href="#flower" transform="translate(358 219) rotate(20) scale(1.25)"/>
+      <use href="#leaf" transform="translate(194 160) rotate(-55) scale(.54)" color="#a5dcbc"/>
+      <circle cx="114" cy="196" r="4" fill="#e5ce77"/>
+      <circle cx="225" cy="108" r="3.5" fill="#addb99"/>
+      <circle cx="84" cy="260" r="3" fill="#96d5b2"/>
+    </g>
+  </svg>
+</svg>

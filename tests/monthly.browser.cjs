@@ -74,8 +74,29 @@ test('三个范围切换、指定历史月、真实双页面SSE同步及北京�
     await q.clock.fastForward(140000);
     await q.waitForFunction(() => document.querySelector('#leaderboard .lb-score')?.textContent === '+5分');
     assert.match(await q.locator('#lb-period-label').textContent(), /11月/);
-    // A new December operation affects December only.
-    await p.request.post(url + '/api/score', { data: { group_id: 1, delta: 1 } });
+    // Hold an older class snapshot until the December score is visible via SSE.
+    // Releasing it must not roll back the cards or the history leaderboard.
+    await p.waitForFunction(() => !refreshing && !refreshQueued && sseConnected);
+    const snapshot = await p.request.get(url + '/api/classes');
+    assert.equal(snapshot.status(), 200);
+    let release;
+    const delayed = new Promise(resolve => { release = resolve; });
+    await p.route('**/api/classes', async route => {
+      await delayed;
+      await route.fulfill({ response: snapshot });
+    }, { times: 1 });
+    try {
+      const captured = p.waitForRequest('**/api/classes');
+      await p.evaluate(() => { void refresh(); });
+      await captured;
+      const result = await p.request.post(url + '/api/score', { data: { group_id: 1, delta: 1 } });
+      assert.equal(result.status(), 200);
+      await p.waitForFunction(() => findGroup(1).score === 18);
+    } finally {
+      release();
+    }
+    await p.waitForFunction(() => !refreshing && !refreshQueued);
+    assert.equal(await p.locator('.group-card[data-gid="1"] .gscore').textContent(), '18');
     await p.clock.runFor(300); await q.clock.runFor(300);
     await p.waitForFunction(() => document.querySelector('#leaderboard .lb-score')?.textContent === '+1分');
     assert.equal((await scores(q))[0], '+5分');

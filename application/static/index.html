@@ -14,19 +14,41 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=20260915">
   <link rel="icon" href="/favicon.ico?v=20260915" sizes="any">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=20260915">
-  <link rel="stylesheet" href="/style.css?v=touch1">
-  <link rel="stylesheet" href="/conduct.css?v=mobile2">
+  <link rel="stylesheet" href="/style.css?v=meadow1">
+  <link rel="stylesheet" href="/conduct.css?v=meadow1">
 </head>
 <body>
+  <svg class="icon-library" width="0" height="0" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="icon-board" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></symbol>
+    <symbol id="icon-gift" viewBox="0 0 24 24"><path d="M4 11v10h16V11M12 7v14M12 7C10 0 3 1 6 6c1 1 3 1 6 1s5 0 6-1c3-5-4-6-6 1Z"/><rect x="2" y="7" width="20" height="4" rx="1"/></symbol>
+    <symbol id="icon-conduct" viewBox="0 0 24 24"><path d="m12 2 8 3v6c0 5-4 9-8 11-4-2-8-6-8-11V5zM12 7v5m0 3v.3"/></symbol>
+    <symbol id="icon-lesson" viewBox="0 0 24 24"><path d="M12 6c-3-2-6-2-10-2v15c4 0 7 0 10 2 3-2 6-2 10-2V4c-4 0-7 0-10 2Zm0 0v15"/></symbol>
+    <symbol id="icon-archive" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="5" rx="1.5"/><path d="M4 8v11q0 2 2 2h12q2 0 2-2V8m-11 5h6"/></symbol>
+    <symbol id="icon-voice" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3zM16 8q4 4 0 8M19 5q6 7 0 14"/></symbol>
+    <symbol id="icon-mute" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3zM16 10l5 5m0-5-5 5"/></symbol>
+    <symbol id="icon-screen" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M12 17v4m-4 0h8"/></symbol>
+    <symbol id="icon-sliders" viewBox="0 0 24 24"><path d="M3 7h4m6 0h8M3 17h9m6 0h3"/><circle cx="10" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></symbol>
+    <symbol id="icon-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21v-1a8 6 0 0 1 16 0v1"/></symbol>
+    <symbol id="icon-team" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1a7 5 0 0 1 14 0v1M16 5a3.4 3.4 0 0 1 0 6.5m2 3q4 1 4 5"/></symbol>
+    <symbol id="icon-list" viewBox="0 0 24 24"><rect x="5" y="3" width="16" height="18" rx="2"/><path d="M3 8h4m-4 8h4m4-7h6m-6 5h6"/></symbol>
+    <symbol id="icon-side" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="16" rx="2"/><path d="M9 4v16"/></symbol>
+    <symbol id="icon-cup" viewBox="0 0 24 24"><path d="M6 3h12v6a6 6 0 0 1-12 0zM6 5H2q0 7 5 7m11-7h4q0 7-5 7m-5 3v5m-5 1h10"/></symbol>
+    <symbol id="icon-history" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 1 7M3 5v5h5m4-3v5l3 2"/></symbol>
+    <symbol id="icon-edit" viewBox="0 0 24 24"><path d="m4 16 13-13 4 4L8 20l-5 1zM14 6l4 4"/></symbol>
+    <symbol id="icon-trash" viewBox="0 0 24 24"><path d="M3 6h18M9 3h6M5 6l1 15h12l1-15M10 10v7m4-7v7"/></symbol>
+    <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+    <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+  </svg>
 
   <!-- 登录 -->
   <div id="login" class="hidden">
     <div class="login-box">
+      <img class="login-mark" src="/favicon.svg" alt="" width="48" height="48">
       <h1>课堂小组积分</h1>
       <div id="login-form">
-        <p class="muted">请输入用户名和密码</p>
-        <input type="text" id="login-name" placeholder="用户名" autocomplete="username" spellcheck="false" autocapitalize="off">
-        <input type="password" id="login-pw" placeholder="密码" autocomplete="current-password">
+        <p class="muted">登录教师账号</p>
+        <input type="text" id="login-name" aria-label="用户名" placeholder="用户名" autocomplete="username" spellcheck="false" autocapitalize="off">
+        <input type="password" id="login-pw" aria-label="密码" placeholder="密码" autocomplete="current-password">
         <button id="login-btn" class="primary">进入</button>
         <p class="muted small">还没有账号？<a href="#" id="show-register">注册</a></p>
       </div>
@@ -38,22 +60,23 @@
   <div id="app" class="hidden">
     <header class="topbar">
       <div class="topbar-brand">
+        <img class="brand-mark" src="/favicon.svg" width="30" height="30" alt="">
         <span class="brand">课堂<span class="wide-label">小组</span>积分</span>
         <span id="sync-status" class="sync-status offline" title="正在后台连接并核对数据">未同步</span>
       </div>
       <nav class="top-nav" aria-label="功能导航">
-        <button id="btn-board" class="nav-tab on" type="button" aria-pressed="true">记分板</button>
-        <button id="btn-rewards" class="nav-tab" type="button" aria-pressed="false">奖励</button>
-        <button id="btn-conduct" class="nav-tab" type="button" aria-pressed="false" aria-controls="conduct-page">惩罚</button>
-        <button id="btn-lessons" class="nav-tab" type="button" aria-pressed="false">课堂</button>
-        <button id="btn-archives" class="nav-tab" type="button" aria-pressed="false">归档</button>
+        <button id="btn-board" class="nav-tab on" type="button" aria-pressed="true"><svg class="ui-icon" aria-hidden="true"><use href="#icon-board"/></svg>记分板</button>
+        <button id="btn-rewards" class="nav-tab" type="button" aria-pressed="false"><svg class="ui-icon" aria-hidden="true"><use href="#icon-gift"/></svg>奖励</button>
+        <button id="btn-conduct" class="nav-tab" type="button" aria-pressed="false" aria-controls="conduct-page"><svg class="ui-icon" aria-hidden="true"><use href="#icon-conduct"/></svg>惩罚</button>
+        <button id="btn-lessons" class="nav-tab" type="button" aria-pressed="false"><svg class="ui-icon" aria-hidden="true"><use href="#icon-lesson"/></svg>课堂</button>
+        <button id="btn-archives" class="nav-tab" type="button" aria-pressed="false"><svg class="ui-icon" aria-hidden="true"><use href="#icon-archive"/></svg>归档</button>
       </nav>
       <div class="actions">
-        <button id="btn-voice" class="ghost" title="语音播报开关">🔈 语音播报</button>
-        <button id="btn-projector" class="ghost">投屏<span class="wide-label">模式</span></button>
-        <button id="btn-settings" class="ghost" type="button" aria-haspopup="dialog" aria-controls="site-settings-modal"><span class="wide-label">⚙ </span>设置</button>
+        <button id="btn-voice" class="ghost" title="语音播报开关"><svg class="ui-icon voice-active" aria-hidden="true"><use href="#icon-voice"/></svg><svg class="ui-icon voice-inactive" aria-hidden="true"><use href="#icon-mute"/></svg><span class="voice-label">语音播报</span></button>
+        <button id="btn-projector" class="ghost"><svg class="ui-icon" aria-hidden="true"><use href="#icon-screen"/></svg><span>投屏<span class="wide-label">模式</span></span></button>
+        <button id="btn-settings" class="ghost" type="button" aria-haspopup="dialog" aria-controls="site-settings-modal"><svg class="ui-icon" aria-hidden="true"><use href="#icon-sliders"/></svg>设置</button>
         <div class="backup-wrap">
-          <button id="btn-backup" class="ghost who-btn" type="button" aria-expanded="false" aria-controls="backup-menu" title="账号与数据备份"><span class="wide-label">👤</span><span id="who" class="wide-label"></span><span class="wide-label caret" aria-hidden="true">▾</span><span class="compact-label">账号</span></button>
+          <button id="btn-backup" class="ghost who-btn" type="button" aria-expanded="false" aria-controls="backup-menu" title="账号与数据备份"><svg class="ui-icon" aria-hidden="true"><use href="#icon-user"/></svg><span id="who" class="wide-label"></span><span class="wide-label caret" aria-hidden="true">▾</span><span class="compact-label">账号</span></button>
           <div id="backup-menu" class="backup-menu hidden">
             <button id="btn-account" type="button">账号与安全</button>
             <button id="btn-export" type="button">导出备份</button>
@@ -75,7 +98,7 @@
         <div class="reward-controls">
           <button id="reward-lock-open" class="ghost reward-settings-trigger" type="button" aria-haspopup="dialog" aria-controls="reward-lock-modal">目标锁定</button>
           <button id="reward-monthly-open" class="ghost reward-settings-trigger" type="button" aria-haspopup="dialog" aria-controls="reward-monthly-modal">当月目标</button>
-          <button id="reward-settings-open" class="ghost reward-settings-trigger" type="button" aria-haspopup="dialog" aria-controls="reward-settings-modal"><span aria-hidden="true">⚙</span> 奖励步长</button>
+          <button id="reward-settings-open" class="ghost reward-settings-trigger" type="button" aria-haspopup="dialog" aria-controls="reward-settings-modal"><svg class="ui-icon" aria-hidden="true"><use href="#icon-sliders"/></svg>奖励步长</button>
         </div>
       </div>
       <nav id="reward-class-nav" class="reward-class-nav" aria-label="选择班级"></nav>
@@ -85,7 +108,7 @@
 
     <section id="conduct-page" class="workspace-page hidden" aria-labelledby="conduct-title">
       <div class="conduct-header">
-        <h2 id="conduct-title">惩罚</h2>
+        <h2 id="conduct-title"><svg class="ui-icon" aria-hidden="true"><use href="#icon-conduct"/></svg>惩罚</h2>
         <button id="conduct-template-open" class="ghost" type="button">管理模板</button>
       </div>
       <nav id="conduct-classes" aria-label="选择班级"></nav>
@@ -103,7 +126,10 @@
               <button id="conduct-class-action" class="ghost" type="button" disabled>班级惩罚</button>
             </div>
           </div>
-          <input id="conduct-search" type="search" aria-label="搜索学生" placeholder="搜索姓名、拼音或首字母" autocomplete="off" disabled>
+          <label class="conduct-search-field">
+            <svg class="ui-icon" aria-hidden="true"><use href="#icon-search"/></svg>
+            <input id="conduct-search" type="search" aria-label="搜索学生" placeholder="搜索姓名、拼音或首字母" autocomplete="off" disabled>
+          </label>
           <div id="conduct-student-list" class="conduct-students"></div>
           <div id="conduct-batch-actions" class="conduct-actions hidden">
             <button id="conduct-save-batch" type="button" class="primary" disabled>选择学生</button>
@@ -212,14 +238,14 @@
       <div class="workspace-card lessons-box">
         <div class="lessons-header">
           <div class="modal-head">
-            <h3 id="lessons-title">课堂记录</h3>
+            <h3 id="lessons-title"><svg class="ui-icon" aria-hidden="true"><use href="#icon-lesson"/></svg>课堂记录</h3>
             <button id="lessons-close" class="ghost back-btn" type="button">← 返回记分板</button>
           </div>
           <div class="lessons-toolbar">
             <label class="lesson-class-picker"><span>班级</span><select id="lessons-class" aria-label="选择班级"></select></label>
             <div class="lesson-month-picker"><button id="lessons-prev-month" type="button" aria-label="上一个月">‹</button><input id="lessons-month" type="month" aria-label="选择月份"><button id="lessons-next-month" type="button" aria-label="下一个月">›</button></div>
             <button id="lessons-current-month" class="ghost" type="button">本月</button>
-            <div class="lessons-toolbar-actions"><button id="lesson-edit" class="ghost lesson-mode-button" type="button">编辑时间轴</button><button id="lessons-new" class="ghost" type="button">补建课堂</button><button id="lessons-settings" class="ghost" type="button" aria-label="课堂识别设置">⚙ 识别间隔</button></div>
+            <div class="lessons-toolbar-actions"><button id="lesson-edit" class="ghost lesson-mode-button" type="button">编辑时间轴</button><button id="lessons-new" class="ghost" type="button">补建课堂</button><button id="lessons-settings" class="ghost" type="button" aria-label="课堂识别设置">识别间隔</button></div>
           </div>
           <div id="lessons-overview" class="lessons-overview" aria-live="polite"></div>
         </div>
@@ -240,7 +266,7 @@
     <section id="archives-modal" class="workspace-page archives-page hidden" aria-label="积分归档">
       <div class="workspace-card archives-box">
         <div class="modal-head">
-          <h3 id="archives-title">积分归档</h3>
+          <h3 id="archives-title"><svg class="ui-icon" aria-hidden="true"><use href="#icon-archive"/></svg>积分归档</h3>
           <button id="archives-close" class="ghost back-btn" type="button">← 返回记分板</button>
         </div>
         <div class="archives-layout">
@@ -259,9 +285,9 @@
     <div id="layout" class="layout">
       <!-- 侧栏：班级 -->
       <aside class="sidebar">
-        <div class="panel-head">班级 <button id="btn-class-close" class="icon-btn class-close" aria-label="关闭">✕</button></div>
+        <div class="panel-head">班级<span class="tab-count" id="class-count"></span><button id="btn-class-close" class="icon-btn class-close" aria-label="关闭">✕</button></div>
         <div class="new-class">
-          <input type="text" id="class-name" placeholder="新建班级…">
+          <input type="text" id="class-name" placeholder="新建班级">
           <button id="btn-add-class" class="primary" title="添加班级" aria-label="添加班级">＋</button>
         </div>
         <div id="class-list" class="class-list"></div>
@@ -275,12 +301,12 @@
         </div>
         <div class="board-head">
           <div class="board-title-wrap">
-            <button id="btn-toggle-sidebar" class="icon-btn sidebar-toggle-btn" type="button" title="收起/展开班级栏" aria-label="收起或展开班级栏" aria-expanded="true">◧</button>
+            <button id="btn-toggle-sidebar" class="icon-btn sidebar-toggle-btn" type="button" title="收起/展开班级栏" aria-label="收起或展开班级栏" aria-expanded="true"><svg class="ui-icon" aria-hidden="true"><use href="#icon-side"/></svg></button>
             <h2 id="current-class-name" class="board-title">请选择班级</h2>
           </div>
           <div class="board-actions">
-            <button id="btn-roster" class="ghost" type="button">📋 名单</button>
-            <button id="btn-add-group" class="ghost" type="button">＋ 小组</button>
+            <button id="btn-roster" class="ghost" type="button"><svg class="ui-icon" aria-hidden="true"><use href="#icon-list"/></svg>名单</button>
+            <button id="btn-add-group" class="ghost" type="button"><svg class="ui-icon" aria-hidden="true"><use href="#icon-plus"/></svg>小组</button>
             <button id="btn-toggle-class-score" class="ghost" type="button" aria-expanded="false" aria-controls="class-score">全班记分</button>
             <button id="btn-manage-groups" class="ghost" type="button" aria-pressed="false">整理</button>
             <div class="board-more-wrap">
@@ -315,13 +341,13 @@
       <aside class="right">
         <div class="panel right-panel">
           <div class="right-tabs" role="tablist" aria-label="右侧信息面板">
-            <button id="tab-leaderboard" class="on" type="button" role="tab" aria-selected="true" aria-controls="pane-leaderboard">排行榜</button>
-            <button id="tab-history" type="button" role="tab" aria-selected="false" aria-controls="pane-history">记分记录 <span id="history-badge" class="tab-count hidden"></span></button>
+            <button id="tab-leaderboard" class="on" type="button" role="tab" aria-selected="true" aria-controls="pane-leaderboard"><svg class="ui-icon" aria-hidden="true"><use href="#icon-cup"/></svg>排行榜</button>
+            <button id="tab-history" type="button" role="tab" aria-selected="false" aria-controls="pane-history"><svg class="ui-icon" aria-hidden="true"><use href="#icon-history"/></svg>记分记录 <span id="history-badge" class="tab-count hidden"></span></button>
           </div>
 
           <div id="pane-leaderboard" role="tabpanel" aria-labelledby="tab-leaderboard">
             <div class="panel-head leaderboard-heading">
-              <span>排行榜</span>
+              <span>统计月份</span>
               <div class="lb-month-control"><input id="lb-month" type="month" aria-label="选择排行榜月份" min="1900-01" max="9998-12"></div>
             </div>
             <div class="lb-toggle lb-scope-controls" role="group" aria-label="排行榜对象">
@@ -474,7 +500,7 @@
           <h4>课堂与奖励入口</h4>
           <p class="site-settings-hint" style="margin-top:0;margin-bottom:10px;">调整课堂自动分节时间间隔，或前往管理奖励触发规则。</p>
           <div class="settings-quick-links">
-            <button id="settings-open-lesson-window" class="ghost" type="button">⚙ 课堂识别间隔</button>
+            <button id="settings-open-lesson-window" class="ghost" type="button">课堂识别间隔</button>
             <button id="settings-open-rewards" class="ghost" type="button">✦ 奖励规则与目标</button>
           </div>
         </section>
@@ -613,7 +639,7 @@
       </div>
       <div class="roster-tools">
         <label class="roster-search">
-          <span aria-hidden="true">🔍</span>
+          <svg class="ui-icon" aria-hidden="true"><use href="#icon-search"/></svg>
           <input id="roster-search" type="text" placeholder="查找学生" autocomplete="off">
         </label>
         <button id="roster-import-btn" class="ghost">批量导入</button>
@@ -674,14 +700,14 @@
   <div id="projector" class="hidden">
     <div class="proj-tools">
       <span id="projector-sync-status" class="sync-status offline" role="status" title="正在后台连接并核对数据">未同步</span>
-      <button id="projector-voice" class="close-btn">🔈 语音：关</button>
+      <button id="projector-voice" class="close-btn"><svg class="ui-icon voice-active" aria-hidden="true"><use href="#icon-voice"/></svg><svg class="ui-icon voice-inactive" aria-hidden="true"><use href="#icon-mute"/></svg><span class="voice-label">语音：关</span></button>
       <button id="projector-close" class="close-btn">✕ 退出投屏</button>
     </div>
     <div class="projector-title" id="projector-title">课堂小组积分</div>
     <div id="projector-board" class="projector-board"></div>
   </div>
 
-  <script src="/app.js?v=android1"></script>
+  <script src="/app.js?v=meadow1"></script>
   <script src="/lessons.js?v=20261128i"></script>
   <script src="/archives.js?v=mobile1"></script>
   <script src="/conduct.js?v=mobile2"></script>

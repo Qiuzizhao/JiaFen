@@ -66,6 +66,7 @@ test('圆圈、完整时间轴、拖动预览、重叠拦截、补建与多设�
     await p.click('#lesson-edit');  // discard dirty changes
     await p.click('#lessons-settings');
     await p.fill('#lesson-window', '45'); await p.click('#lesson-settings-form button[type=submit]');
+    await p.waitForSelector('#lesson-settings-modal', { state: 'hidden' });
     assert.equal((await p.request.get(url+'/api/lessons/settings').then(r=>r.json())).window_minutes,45);
     // A manually added class can have no scoring records.
     await p.click('#lessons-new');

@@ -550,7 +550,7 @@ function rewardGroupHTML(group, className = '') {
   return `<article class="reward-card${className ? ' has-class' : ''}" style="--group-color:${esc(group.color)}">
     <div class="reward-card-top">
       <div class="reward-card-identity">
-        <span class="reward-card-dot" aria-hidden="true"></span>
+        <span class="team-icon">${uiIcon('team')}</span>
         <div class="reward-card-names"><h3>${name}</h3></div>
       </div>
       <div class="reward-card-score"><strong>${group.score}</strong><span>分</span></div>
@@ -811,7 +811,12 @@ function closeMobileClassPanel() {
 }
 
 // ---------------- 渲染 ----------------
+function uiIcon(name) {
+  return `<svg class="ui-icon" aria-hidden="true"><use href="#icon-${name}"/></svg>`;
+}
+
 function renderSidebar() {
+  $('#class-count').textContent = state.classes.length;
   const el = $('#class-list');
   if (!state.classes.length) {
     el.innerHTML = '<div class="empty">还没有班级，先新建一个吧</div>';
@@ -819,15 +824,18 @@ function renderSidebar() {
   }
   el.innerHTML = state.classes.map(c => `
     <div class="class-item ${c.id === state.currentClassId ? 'active' : ''}" data-id="${c.id}">
-      <div class="name">${esc(c.name)} <span class="muted" style="font-size:12px">${c.groups.length}组${rosterStudents(c).length ? ` · ${rosterStudents(c).length}人` : ''}</span></div>
+      <button type="button" class="class-select" aria-pressed="${c.id === state.currentClassId}">
+        <span class="name" title="${esc(c.name)}">${esc(c.name)}</span>
+        <span class="class-meta">${c.groups.length} 个小组 · ${rosterStudents(c).length} 人</span>
+      </button>
       <div class="tools">
-        <button class="icon-btn" onclick="renameClass(${c.id})">✎</button>
-        <button class="icon-btn danger" onclick="delClass(${c.id})">✕</button>
+        <button class="icon-btn" aria-label="重命名班级" onclick="renameClass(${c.id})">${uiIcon('edit')}</button>
+        <button class="icon-btn danger" aria-label="删除班级" onclick="delClass(${c.id})">${uiIcon('trash')}</button>
       </div>
     </div>`).join('');
   el.querySelectorAll('.class-item').forEach(item => {
     item.addEventListener('click', e => {
-      if (e.target.closest('button')) return;
+      if (e.target.closest('.tools')) return;
       selectClass(Number(item.dataset.id));
       closeMobileClassPanel();
     });
@@ -1002,7 +1010,7 @@ function groupCard(g, ranks) {
   return `
   <div class="group-card" data-gid="${g.id}" style="--c:${esc(g.color)}">
     <div class="group-head">
-      <span class="dot"></span>
+      <span class="team-icon">${uiIcon('team')}</span>
       <button class="gname group-students-open" type="button" aria-haspopup="dialog"
         aria-label="打开${esc(g.name)}组员名单" title="${esc(g.name)} · 组员名单">${esc(g.name)}</button>
       <div class="group-meta">${rankBadge}<div class="group-tools">
@@ -2484,16 +2492,18 @@ function renderVoiceButtons() {
   const needsGesture = voiceOn && voiceNeedsGesture;
   if (top) {
     top.classList.toggle('voice-on', voiceOn);
-    top.textContent = needsGesture ? '🔊 启用播报' : voiceOn ? '🔊 语音播报' : '🔈 语音播报';
-    if (typeof matchMedia === 'function' && matchMedia('(max-width: 1000px)').matches) {
-      top.textContent = needsGesture ? '启用播报' : voiceOn ? '播报' : '静音';
-    }
+    const label = top.querySelector?.('.voice-label') || top;
+    const compact = typeof matchMedia === 'function' && matchMedia('(max-width: 1000px)').matches;
+    label.textContent = needsGesture ? '启用播报' : compact ? (voiceOn ? '播报' : '静音') : '语音播报';
+    top.setAttribute?.('aria-pressed', String(voiceOn));
     top.title = needsGesture ? '点击启用本页声音' : voiceOn ? '语音播报已开启，点一下关闭' : '语音播报已关闭，点一下开启';
   }
   const pj = $('#projector-voice');
   if (pj) {
     pj.classList.toggle('voice-on', voiceOn);
-    pj.textContent = needsGesture ? '🔊 启用播报' : voiceOn ? '🔊 语音：开' : '🔈 语音：关';
+    const label = pj.querySelector?.('.voice-label') || pj;
+    label.textContent = needsGesture ? '启用播报' : voiceOn ? '语音：开' : '语音：关';
+    pj.setAttribute?.('aria-pressed', String(voiceOn));
   }
 }
 
