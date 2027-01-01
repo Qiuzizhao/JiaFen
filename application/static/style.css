@@ -1570,9 +1570,11 @@ body.modal-open { overflow: hidden; }
   .backup-menu button { min-height: 42px; }
   .nav-tab { padding: 6px 10px; font-size: 13px; min-height: 36px; }
   .modal, #login {
+    --modal-top: max(12px, env(safe-area-inset-top, 0px));
+    --modal-bottom: max(12px, env(safe-area-inset-bottom, 0px));
     align-items: flex-start;
     overflow-y: auto;
-    padding: max(12px, env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px)) max(12px, env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px));
+    padding: var(--modal-top) max(12px, env(safe-area-inset-right, 0px)) var(--modal-bottom) max(12px, env(safe-area-inset-left, 0px));
   }
   .login-box, .modal-box { margin: auto; min-width: 0; }
   .login-box { padding: calc(24 * var(--unit)); }
@@ -1713,7 +1715,11 @@ body.modal-open { overflow: hidden; }
   .pw-row { flex-wrap: wrap; }
   .pw-row input, .pw-row button { flex: 1 1 100%; }
 
-  .modal-box.roster-box { width: 100%; max-height: calc(100dvh - 32px); padding: 12px 12px 10px; }
+  .modal-box.roster-box {
+    width: 100%;
+    max-height: calc(100dvh - var(--modal-top) - var(--modal-bottom));
+    padding: 12px 12px 10px;
+  }
   .rq-chips { flex-wrap: nowrap; overflow-x: auto; }
   .rq-chip { flex: none; min-height: 38px; }
   .roster-main { grid-template-columns: minmax(0, 1fr); gap: 0; }
@@ -1723,20 +1729,23 @@ body.modal-open { overflow: hidden; }
   .stu-row { padding: 10px; }
   .stu-grip { font-size: 16px; padding: 9px 4px; }
   .stu-more { width: 40px; height: 38px; }
-  .stu-menu { left: 8px; right: 8px; width: auto; }
+  .roster-group:has(.menu-open) .rg-head { position: static; }
+  .stu-menu { left: 8px; right: 8px; width: auto; scroll-margin-block: 4px; }
+  .sm-row button, .sm-row input, .sm-row select { min-height: 40px; }
   .rg-head { padding: 10px; }
+  .rg-name, .roster-sub, .ri-lock, .ri-chip { overflow-wrap: anywhere; }
   .rg-btns { flex: 1 1 100%; margin-left: 0; }
   .rg-btns button { flex: 1 1 0; padding: 8px 10px; }
   .ri-head { padding: 9px 10px; }
   .ri-title { order: 1; flex: 1 1 auto; min-width: 0; }
   .ri-close { order: 2; width: 34px; height: 34px; }
-  .ri-lock { order: 3; flex: 1 1 100%; margin-left: 0; }
+  .ri-lock { order: 3; flex: 1 1 100%; margin-left: 0; padding-block: 0; }
   .ri-body { padding: 10px 10px 3px; }
   .ri-foot { padding: 10px 10px 11px; }
   .ri-foot button { flex: 1 1 0; padding: 11px 10px; }
   .ri-foot .ri-gap { display: none; }
-  .roster-box.importing .roster-main { display: none; }
-  .roster-import-panel { flex: 1 1 auto; max-height: none; }
+  .roster-box.importing :is(.roster-main, .roster-tools) { display: none; }
+  .roster-import-panel { flex: 1 1 auto; max-height: none; min-height: 300px; }
   .ri-preview { max-height: 150px; }
   .ri-tools button { flex: 1 1 0; padding: 9px 10px; }
   .ri-chip { padding: 8px 12px; }
@@ -1804,6 +1813,8 @@ body.modal-open { overflow: hidden; }
   .mobile-class-bar, .board-head, .class-score { margin-bottom: 0; }
   .class-score, .board { grid-column: 1 / -1; }
   .class-score .cs-custom { width: 32%; }
+  .group-card .cmp-presets .qbtn { min-height: 40px; }
+  .cmp-custom { margin-top: 4px; }
   .lessons-toolbar { grid-template-columns: minmax(0, 1fr) 246px auto; }
   .lesson-class-picker { grid-column: auto; }
   #archives-detail { display: grid; grid-template-columns: 2fr 4fr 3fr; column-gap: 6px; }
@@ -1871,13 +1882,54 @@ body.modal-open { overflow: hidden; }
   html { scroll-padding-top: 8px; }
 }
 
+@media (pointer: coarse), (max-width: 1000px) {
+  .ri-lock button { min-height: 36px; flex: none; }
+  .ri-steps button { min-height: 34px; }
+  /* 时间轴的分值标签每行相隔 28px，扩大点按区时保留圆点中心。 */
+  .lesson-event { width: 28px; height: 28px; }
+  .lesson-event-dot { left: 9px; top: 9px; }
+  .lesson-event-stem { left: 13px; }
+  .lesson-other-window button { min-height: 28px; }
+}
+
 @media (max-height: 480px) and (max-width: 1000px) {
   .login-box { padding-block: 16px; }
   .login-mark, #login-form > p:first-child { display: none; }
   .login-box h1 { font-size: 20px; margin-bottom: 12px; }
   .login-box input { margin-bottom: 10px; }
   .login-box p.small { margin-top: 12px; }
-  .modal-box.roster-box { max-height: none; overflow: visible; }
+  .roster-box.importing > .modal-head { display: none; }
+  .roster-box.importing .roster-import-panel { margin: 0; min-height: 244px; }
+  .ri-head { gap: 5px; padding: 4px 8px; }
+  .ri-lock { order: 1; flex: 0 1 auto; }
+  .ri-steps, .ri-foot { padding: 4px 8px; }
+  .ri-body { padding-top: 4px; }
+}
+
+/* 横屏将查找、添加放在左侧，让名单有独立的滚动空间。 */
+@media (min-width: 540px) and (max-width: 1000px) and (max-height: 480px) {
+  .modal-box.roster-box:not(.importing) {
+    display: grid;
+    grid-template-columns: minmax(194px, 38%) minmax(0, 1fr);
+    grid-template-rows: auto auto auto 1fr;
+    column-gap: 10px;
+    height: calc(100dvh - var(--modal-top) - var(--modal-bottom));
+    min-height: 270px;
+    padding: 6px 10px 10px;
+  }
+  .roster-box .modal-head { grid-column: 1 / -1; align-items: center; }
+  .roster-box .roster-main { grid-column: 2; grid-row: 2 / -1; min-width: 0; margin: 0; }
+  .roster-tools, .roster-quick { min-width: 0; margin-top: 4px; }
+  .roster-quick { padding: 6px; }
+  .rq-row input { padding-inline: 6px; }
+  .rq-row button { padding-inline: 10px; }
+  .rq-hint { margin-top: 0; }
+  .rg-head { padding: 6px; gap: 4px; }
+  .rg-btns button { padding-inline: 4px; }
+}
+
+@media (max-width: 539px) and (max-height: 520px) {
+  .roster-box:not(.importing) { max-height: none; }
   .roster-box .roster-main { flex: none; }
   .roster-box .roster-body { max-height: 65dvh; }
 }

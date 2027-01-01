@@ -2775,7 +2775,10 @@ function renderRosterChips(cls) {
 }
 function updateQuickPlaceholder(cls) {
   const input = $('#stu-new-name');
-  if (input) input.placeholder = `输入姓名，回车加进「${quickGroupName(cls, state.rosterAddGid)}」`;
+  if (!input) return;
+  const group = quickGroupName(cls, state.rosterAddGid);
+  input.placeholder = isTouchDevice() ? '输入姓名' : `输入姓名，回车加进「${group}」`;
+  input.setAttribute('aria-label', `添加到「${group}」的学生姓名`);
 }
 function renderRosterNav(cls) {
   const nav = $('#roster-nav');
@@ -2940,6 +2943,8 @@ function rosterToggleMenu(sid) {
     const br = body.getBoundingClientRect();
     const rr = row.getBoundingClientRect();
     if (rr.bottom + menu.offsetHeight + 8 > br.bottom && rr.top - menu.offsetHeight - 8 > br.top) menu.classList.add('up');
+    // 短屏可能两侧都放不下，滚动名单使换组与删除操作也可见。
+    if (mobileLayoutQuery.matches) menu.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
   const inp = menu.querySelector('.sm-name');
   if (inp && !isTouchDevice()) { inp.focus(); inp.select(); }
@@ -3077,7 +3082,7 @@ function importHeadHTML(cls, ri) {
     + '<span class="ri-title">批量导入</span>'
     + `<span class="ri-lock" style="--c:${esc(color)}"><i></i>${esc(quickGroupName(cls, ri.gid))} · 现有 ${studentsOfGroup(cls, ri.gid).length} 人`
     + '<button type="button" data-rigo="step1">换组</button></span>'
-    + '<button type="button" class="ri-close" id="ri-close-btn" aria-label="关闭导入面板">✕</button>';
+    + '<button type="button" class="ri-close" id="ri-close-btn" data-rigo="close" aria-label="关闭导入面板">✕</button>';
 }
 
 function importStepsHTML(ri) {
